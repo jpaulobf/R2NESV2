@@ -73,9 +73,8 @@ namespace R2NES::Core
             return false;
         renderer_ = renderer;
         view_ = createGPUView(renderer, output_, width, height);
-        static_assert(VideoDot::PaletteCount == 5 && sizeof(Parameters) == 81 * 16);
-        for (unsigned i = 0; i < VideoDot::PaletteCount; ++i)
-            std::copy_n(VideoDot::palettes[i], 64, params_.palettes.begin() + i * 64);
+        static_assert(VideoDot::BankCount == 40 && sizeof(Parameters) == 641 * 16);
+        params_.palettes = VideoDot::colors;
         return view_ != nullptr;
 #else
         (void)renderer;

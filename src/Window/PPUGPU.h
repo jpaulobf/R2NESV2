@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <array>
 #include "GPUShaderPipeline.h"
+#include "Common/VideoDot.h"
 #include <cstdint>
 
 namespace R2NES::Core
@@ -27,7 +28,7 @@ namespace R2NES::Core
 #endif
         struct Parameters
         {
-            std::array<uint32_t, 320> palettes;
+            VideoDot::ColorTable palettes;
             float scanlineFactor;
             float padding[3];
         } params_{};
