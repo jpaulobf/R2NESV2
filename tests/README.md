@@ -32,6 +32,70 @@ Historical CPU/APU diagnostic failures are recorded in the mapper 4 section
 below; they are not registered in the default suite and have not been rechecked
 by simply running CTest. See the individual sections for precise scenarios.
 
+## Mapper 118 (TxSROM)
+
+`mapper118-tests` checks the [TxSROM wiring](https://www.nesdev.org/wiki/INES_Mapper_118)
+with 128 and 256 KiB CHR ROMs. MMC3 CHR A17 selects the CIRAM page before
+CHR bank wrapping. Coverage includes all 16 independent page combinations,
+paired pages, CHR inversion, attributes, debugger reads, ignored mirroring
+writes, PRG banking, IRQ timing, RAM protection, trainers and state rollback.
+The loader supports iNES and NES 2.0 submapper 0, up to 512 KiB PRG ROM,
+up to 256 KiB CHR ROM and optional 8 KiB work RAM or battery RAM.
+Four-screen boards, CHR RAM and mixed PRG RAM are unsupported.
+
+## Mapper 10 (Nintendo MMC4)
+
+`mapper010-tests` checks [MMC4](https://www.nesdev.org/wiki/MMC4) PRG banking,
+mirroring, CHR protection and every pattern address for all four pairs of
+latch states. Both pattern tables decode eight addresses per trigger. The
+triggering read uses the old bank. The MMC2 sprite regression also exercises
+MMC4 with Unlimited Sprites enabled and disabled.
+
+[FxROM](https://www.nesdev.org/wiki/FxROM) accepts power-of-two sizes from
+32 to 256 KiB PRG and 8 to 128 KiB CHR ROM. NES 2.0 submapper 0 must declare
+8 KiB of RAM or NVRAM. Legacy iNES defaults to 8 KiB, with persistence selected
+by the battery bit. The Famicom Wars 0.99 translation (CRC32 `324EDB22`)
+omits that bit and uses the [original cartridge's battery configuration](https://nescartdb.com/profile/view/1633/famicom-wars).
+Tests cover state restoration, invalid images, trainer loading and battery size.
+
+## Mapper 16 (Bandai FCG)
+
+`mapper016-tests` covers the [FCG and LZ93D50 register windows](https://www.nesdev.org/wiki/INES_Mapper_016/Submapper_table),
+banking, mirroring, direct and latched IRQ counters, and save states.
+NES 2.0 submappers 0, 4 and 5 use the declared memory layout. Deprecated
+submapper 1 selects the [X24C01](https://www.nesdev.org/wiki/INES_Mapper_159).
+Legacy iNES uses both windows and assumes X24C02 when the battery flag is set.
+Four specific translated dumps override the legacy EEPROM selection by CRC.
+
+The serial tests check ACK, page boundaries, repeated START, sequential reads,
+open bus, battery size and restoration in the middle of a transfer. Writes
+commit at STOP without simulating the chip's internal programming delay.
+Datach and WRAM boards use different mappers and are outside this test.
+
+## Mapper 64 (Tengen RAMBO-1)
+
+`mapper064-tests` covers the three switchable PRG windows, split and paired
+CHR banks, inversion, mirroring, header validation and save states. IRQ tests
+exercise the A12 filter, CPU divider, delayed assertion, acknowledgement and
+[latch updates during an IRQ](https://forums.nesdev.org/viewtopic.php?start=90&t=19565)
+used by Rolling Thunder.
+The [RAMBO-1](https://www.nesdev.org/wiki/RAMBO-1) model follows the
+[A12 measurements](https://forums.nesdev.org/viewtopic.php?p=245904) and
+[CPU timing observations](https://forums.nesdev.org/viewtopic.php?t=19565).
+Exact timing across all CPU/PPU alignments still needs hardware verification.
+
+## Mapper 68 (Sunsoft-4)
+
+`mapper068-tests` exercises PRG and CHR banking, RAM enable and open bus,
+battery import, all four mirroring modes in CIRAM and CHR-ROM, attribute
+fetches, read-only nametables, state restoration and malformed images.
+The [Sunsoft-4](https://www.nesdev.org/wiki/INES_Mapper_068) implementation
+supports power-of-two PRG and CHR ROMs up to 256 KiB each and optional
+8 KiB work RAM. Legacy iNES defaults to 8 KiB of RAM. NES 2.0 submapper 1
+models the internal cartridge up to 128 KiB with an empty external slot.
+External data cartridges and their licensing timer are not emulated.
+Trainers, four-screen mirroring, CHR RAM and mixed PRG RAM are unsupported.
+
 ## Mapper 52 (MMC3 multicart)
 
 `mapper052-tests` covers MMC3 inner and outer PRG/CHR banking, register
