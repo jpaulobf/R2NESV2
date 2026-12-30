@@ -456,7 +456,7 @@ namespace R2NES::Core
         window->pollEvents();
 
         // Suporte à Zapper: Passa a posição da mira (mouse) e o estado do gatilho para o hardware
-        if (nes->isCartridgeLoaded())
+        if (nes->isCartridgeLoaded() && nes->getJoysticks().port2Device == IO::DeviceType::Zapper)
         {
             auto mouse = window->getMouseState();
             nes->getPpu().setZapperPos(mouse.x, mouse.y);

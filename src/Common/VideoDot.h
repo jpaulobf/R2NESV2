@@ -13,16 +13,19 @@ namespace R2NES::Core
         static constexpr uint32_t SpriteVisible = 1u << 7;
         static constexpr uint32_t BehindBackground = 1u << 14;
         static constexpr unsigned PaletteCount = 5;
-        static const std::array<const uint32_t *, PaletteCount> palettes;
+        // Os cinco primeiros bancos preservam as paletas sem ênfase.
+        static constexpr unsigned BankCount = PaletteCount * 8;
+        using ColorTable = std::array<uint32_t, BankCount * 64>;
+        static const ColorTable colors;
 
         static uint32_t resolve(uint32_t dot)
         {
             // Ao carregar um estado ou mudar de modo, parte do quadro já é ARGB.
-            if (dot >= (PaletteCount << 16))
+            if (dot >= (BankCount << 16))
                 return dot;
             const bool blocked = (dot & BackgroundOpaque) && (dot & BehindBackground);
             const auto color = (dot & SpriteVisible) && !blocked ? dot >> 8 : dot;
-            return palettes[dot >> 16][color & 63];
+            return colors[(dot >> 16) * 64 + (color & 63)];
         }
     };
 }
