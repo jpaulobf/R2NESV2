@@ -1,4 +1,10 @@
 #include "Window/Window.h"
+#include "Window/RenderBackends.h"
+#include "Window/PPUGPU.h"
+#include "Window/NtscShaderPipeline.h"
+#include "Common/VideoDot.h"
+#include "System/EmulationWorker.h"
+#include <imgui_internal.h>
 #include "Window/ScopedImGuiContext.h"
 #include "System/AudioManager.h"
 #include "System/GameStateManager.h"
@@ -41,15 +47,345 @@ static void poll(Window &window)
         window.pollEvents();
 }
 
-static void pushKey(SDL_Window *window, SDL_EventType type, SDL_Keycode key)
+static void pushKey(SDL_Window *window, SDL_EventType type, SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
 {
     SDL_Event event{};
     event.type = type;
     event.key.windowID = SDL_GetWindowID(window);
     event.key.key = key;
-    event.key.scancode = SDL_SCANCODE_K;
+    event.key.mod = mod;
+    event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
     event.key.down = type == SDL_EVENT_KEY_DOWN;
     check(SDL_PushEvent(&event), "Could not push keyboard event");
+}
+
+static ImGuiWindow *openDisplay(Window &window, const uint32_t *pixels)
+{
+    window.render(pixels, 60.0f);
+    auto *bar = ImGui::FindWindowByName("##MainMenuBar");
+    check(bar && bar->Active, "Main menu bar missing");
+    ImGui::ActivateItemByID(ImHashStr("Display", 0, bar->GetID("##MenuBar")));
+    window.render(pixels, 60.0f);
+    auto *menu = ImGui::FindWindowByName("###Menu_00");
+    check(menu && menu->Active, "Display menu did not open");
+    return menu;
+}
+
+static void testVideoFilters(Window &window, const uint32_t *pixels)
+{
+    const auto select = [&](const char *label, SDL_ScaleMode expected)
+    {
+        auto *menu = openDisplay(window, pixels);
+        ImGui::ActivateItemByID(menu->GetID(label));
+        window.render(pixels, 60.0f);
+        check(window.videoFilter() == expected, label);
+    };
+
+    check(window.videoFilter() == SDL_SCALEMODE_PIXELART, "Pixel Art must be the default SDL filter");
+    select("Bilinear Filter", SDL_SCALEMODE_LINEAR);
+    select("Pixel Art", SDL_SCALEMODE_PIXELART);
+    select("Pixel Art", SDL_SCALEMODE_NEAREST);
+    select("Bilinear Filter", SDL_SCALEMODE_LINEAR);
+    select("Bilinear Filter", SDL_SCALEMODE_NEAREST);
+    select("Pixel Art", SDL_SCALEMODE_PIXELART);
+}
+
+static void selectRenderer(Window &window, const uint32_t *pixels, const char *label)
+{
+    auto *display = openDisplay(window, pixels);
+    ImGui::ActivateItemByID(display->GetID("Render"));
+    window.render(pixels, 60.0f);
+    auto *menu = ImGui::FindWindowByName("###Menu_01");
+    check(menu && menu->Active, "Render menu did not open");
+    ImGui::ActivateItemByID(menu->GetID(label));
+    window.render(pixels, 60.0f);
+    window.render(pixels, 60.0f);
+    check(!window.shouldClose(), "Renderer change closed the session");
+}
+
+// Teste opcional em um desktop com os drivers reais, sem o driver dummy do CTest.
+static void testNativeRenderers(Window &window)
+{
+    std::vector<uint32_t> pixels(256 * 240, 0xff336699);
+    window.setVSync(false);
+    window.render(pixels.data(), 60.0f);
+    const auto nativeWindow = []()
+    {
+        const auto id = reinterpret_cast<intptr_t>(ImGui::GetMainViewport()->PlatformHandle);
+        return SDL_GetWindowFromID(static_cast<SDL_WindowID>(id));
+    };
+    auto *initial = nativeWindow();
+    check(initial != nullptr, "No native window");
+    const auto *startup = SDL_GetRendererName(SDL_GetRenderer(initial));
+    std::cout << "Startup: " << startup << std::endl;
+    if (const auto *expected = initialRenderer(Util::ConfigManager().getValue("renderer")))
+        check(std::string_view(startup) == expected, "Unexpected startup renderer");
+    int w, h;
+    check(SDL_GetWindowSize(initial, &w, &h), "Initial dimensions");
+    auto *display = openDisplay(window, pixels.data());
+    ImGui::ActivateItemByID(display->GetID("Bilinear Filter"));
+    window.render(pixels.data(), 60.0f);
+    for (const auto &backend : renderBackends)
+    {
+        if (!rendererAvailable(backend.driver))
+            continue;
+        poll(window);
+        selectRenderer(window, pixels.data(), backend.label);
+        poll(window);
+        window.render(pixels.data(), 60.0f);
+        auto *current = nativeWindow();
+        int width, height, sync;
+        check(current && SDL_GetWindowSize(current, &width, &height) && w == width && h == height,
+              "Window dimensions changed");
+        auto *renderer = SDL_GetRenderer(current);
+        check(renderer && SDL_GetRenderVSync(renderer, &sync) && !sync, "VSync changed");
+        check(window.videoFilter() == SDL_SCALEMODE_LINEAR, "Filter changed");
+        std::cout << backend.label << " -> " << SDL_GetRendererName(renderer) << std::endl;
+        check(std::string_view(SDL_GetRendererName(renderer)) == backend.driver, "Driver unavailable or switch failed");
+    }
+}
+
+#ifdef _WIN32
+static void toggleGpu(Window &window, const uint32_t *pixels)
+{
+    auto *display = openDisplay(window, pixels);
+    ImGui::ActivateItemByID(display->GetID("Render with GPU"));
+    window.render(pixels, 60.0f);
+    window.render(pixels, 60.0f);
+    poll(window);
+}
+
+static void testGpu(Window &window)
+{
+    window.setCartLoaded(true);
+    window.setVSync(false);
+    const auto renderer = []()
+    {
+        const auto id = reinterpret_cast<intptr_t>(ImGui::GetMainViewport()->PlatformHandle);
+        return SDL_GetRenderer(SDL_GetWindowFromID(static_cast<SDL_WindowID>(id)));
+    };
+    std::vector<uint32_t> dots(256 * 240), expected(dots.size()), actual(dots.size());
+    window.render(expected.data(), 60);
+    const std::string previous = SDL_GetRendererName(renderer());
+    toggleGpu(window, expected.data());
+    check(window.usesGpuLayers(), "Direct3D 12 did not start");
+    auto *backend = renderer();
+    for (unsigned i = 0; i < dots.size(); ++i)
+    {
+        dots[i] = ((i % 5) << 16) | ((i / 8) & 63) | (((i / 512) & 63) << 8) |
+                  ((i & 1) ? VideoDot::BackgroundOpaque : 0) | ((i & 2) ? VideoDot::SpriteVisible : 0) |
+                  ((i & 4) ? VideoDot::BehindBackground : 0);
+        if (i % 17 == 0)
+            dots[i] = 0xff123456;
+    }
+    {
+        PPUGPU compute;
+        check(compute.initialize(backend), "Compute pipeline");
+        std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> target(
+            SDL_CreateTexture(backend, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 256, 240), SDL_DestroyTexture);
+        check(bool(target), "Readback target");
+        for (int level : {0, 5, 25, 50, 75, 100})
+        {
+            const float factor = 1.0f - level / 100.0f;
+            for (unsigned i = 0; i < dots.size(); ++i)
+            {
+                const auto c = VideoDot::resolve(dots[i]);
+                const auto dim = [&](int shift)
+                { return uint32_t(((c >> shift) & 255) * factor) << shift; };
+                expected[i] = (i / 256) % 2 ? (c & 0xff000000u) | dim(16) | dim(8) | dim(0) : c;
+            }
+            auto *image = compute.present(dots.data(), factor);
+            check(image && SDL_SetRenderTarget(backend, target.get()) && SDL_RenderTexture(backend, image, nullptr, nullptr),
+                  "GPU draw failed");
+            std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+                SDL_RenderReadPixels(backend, nullptr), SDL_DestroySurface);
+            check(surface && SDL_ConvertPixels(256, 240, surface->format, surface->pixels, surface->pitch,
+                                               SDL_PIXELFORMAT_ARGB8888, actual.data(), 256 * 4),
+                  "GPU readback");
+            check(SDL_SetRenderTarget(backend, nullptr), "Restore target");
+            if (actual != expected)
+            {
+                const auto i = std::mismatch(actual.begin(), actual.end(), expected.begin()).first - actual.begin();
+                std::cerr << "Scanlines " << level << "% pixel " << i << " dot " << std::hex << dots[i]
+                          << " CPU " << expected[i] << " GPU " << actual[i] << std::dec << std::endl;
+                throw std::runtime_error("GPU and CPU differ");
+            }
+        }
+        std::transform(dots.begin(), dots.end(), expected.begin(), VideoDot::resolve);
+        for (auto name : {"ntsc/ntsc-256px-gauss-scanline.cgp", "hqx/hq2x-visual.cgp",
+                          "crt/crt-hyllian-3d-nes.cgp", "crt/crt-lottes.cgp", "scalefx/scalefx-visual.cgp"})
+        {
+            const auto path = std::filesystem::path(SDL_GetBasePath()) / "shaders" / name;
+            NtscShaderPipeline reference;
+            std::string error;
+            std::cout << name << std::endl;
+            if (!compute.setShader(path, error) || !reference.initialize(path, error))
+                throw std::runtime_error(error);
+            check(!compute.setShader(path.parent_path() / "missing.cgp", error) && !error.empty(),
+                  "Invalid preset should preserve the current pipeline");
+            for (int trim : {0, 8, 8})
+            {
+                SDL_Rect src{trim, trim, 256 - 2 * trim, 240 - 2 * trim};
+                ShaderPassSize size{256 + 32 * trim, 240 + 26 * trim};
+                std::vector<uint32_t> result;
+                if (!reference.render(expected.data() + trim * 257, 256, {src.w, src.h}, size, result, error))
+                    throw std::runtime_error(error);
+                actual.resize(result.size());
+                target.reset(SDL_CreateTexture(backend, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
+                                               size.width, size.height));
+                auto *image = compute.present(dots.data(), 1.f, src, size);
+                check(target && image && SDL_SetRenderTarget(backend, target.get()) &&
+                          SDL_RenderTexture(backend, image, nullptr, nullptr),
+                      "GPU shader draw");
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
+                    SDL_RenderReadPixels(backend, nullptr), SDL_DestroySurface);
+                check(surface && SDL_ConvertPixels(size.width, size.height, surface->format, surface->pixels,
+                                                   surface->pitch, SDL_PIXELFORMAT_ARGB8888, actual.data(), size.width * 4),
+                      "Shader readback");
+                check(SDL_SetRenderTarget(backend, nullptr), "Restore target");
+                if (actual != result)
+                {
+                    // Compare visible RGB. The presentation texture has blending disabled.
+                    int worst = 0;
+                    size_t total = 0;
+                    for (size_t j = 0; j < actual.size(); ++j)
+                        for (int shift : {0, 8, 16})
+                        {
+                            int d = std::abs(int((actual[j] >> shift) & 255) - int((result[j] >> shift) & 255));
+                            worst = std::max(worst, d);
+                            total += d;
+                        }
+                    // D3D11 and D3D12 can round differently at a few sample boundaries.
+                    if (worst > 4 || double(total) / (3 * actual.size()) > 0.001)
+                        throw std::runtime_error(std::string(name) + " D3D11/D3D12 mismatch, max delta " + std::to_string(worst));
+                }
+            }
+        }
+        std::string error;
+        check(compute.setShader({}, error), "Disable shader");
+    }
+    const auto selectShader = [&](const char *label, ShaderType type)
+    {
+        auto *display = openDisplay(window, expected.data());
+        ImGui::ActivateItemByID(display->GetID("Shaders"));
+        window.render(expected.data(), 60);
+        auto *menu = ImGui::FindWindowByName("###Menu_01");
+        check(menu && menu->Active, "Shaders menu did not open");
+        ImGui::ActivateItemByID(menu->GetID(label));
+        check(window.prepareFrame(60), "Shader selection");
+        check(window.currentShader() == type && window.usesGpuLayers(), "Shader disabled GPPU");
+        window.presentFrame(dots.data(), true);
+        check(window.usesGpuLayers(), "Shader presentation failed");
+    };
+    selectShader("HQ2", ShaderType::HQ2);
+    selectShader("None", ShaderType::NONE);
+    selectShader("CRT", ShaderType::CRT3D);
+    window.setVSync(true);
+    window.setVSyncSuppressed(true);
+    int vsync = -1;
+    check(SDL_GetRenderVSync(backend, &vsync) && vsync == 0, "GPPU fast forward");
+    check(window.prepareFrame(60), "GPU frame");
+    window.presentFrame(dots.data(), true);
+    window.setVSyncSuppressed(false);
+    check(SDL_GetRenderVSync(backend, &vsync) && vsync == 1, "GPPU VSync restore");
+    check(window.usesGpuLayers(), "GPU presentation failed");
+    toggleGpu(window, expected.data());
+    check(!window.usesGpuLayers() && SDL_GetRendererName(renderer()) == previous, "Renderer not restored");
+    check(window.currentShader() == ShaderType::CRT3D, "Shader lost on renderer restore");
+    toggleGpu(window, expected.data());
+    check(window.usesGpuLayers() && window.currentShader() == ShaderType::CRT3D, "Shader lost on GPU restart");
+    selectShader("None", ShaderType::NONE);
+    toggleGpu(window, expected.data());
+    std::cout << "Direct3D 12: 6 exact CPU comparisons and 15 shader comparisons passed. Restored " << previous << std::endl;
+}
+#endif
+
+static void testRenderMenu(Window &window, SDL_Window *native, const uint32_t *pixels)
+{
+    check(rendererAvailable("software"), "Software renderer unavailable");
+    check(initialRenderer("opengl") == nullptr, "SDL driver override was ignored");
+#ifdef _WIN32
+    if (rendererAvailable(SDL_GPU_RENDERER))
+    {
+        window.setCartLoaded(true);
+        toggleGpu(window, pixels);
+        check(!window.usesGpuLayers() && !window.shouldClose() && SDL_GetRenderer(native),
+              "Unavailable D3D12 must preserve the software window");
+        window.setCartLoaded(false);
+    }
+#endif
+    selectRenderer(window, pixels, "Software");
+    check(Util::ConfigManager().getValue("renderer") == "software", "Renderer selection was not saved");
+    auto *renderer = SDL_GetRenderer(native);
+    check(renderer && std::string_view(SDL_GetRendererName(renderer)) == "software", "Expected software renderer");
+    if (rendererAvailable("opengl"))
+    {
+        // O driver de vídeo dummy não tem contexto OpenGL.
+        selectRenderer(window, pixels, "OpenGL");
+        check(SDL_GetRenderer(native) == renderer && window.videoFilter() == SDL_SCALEMODE_PIXELART,
+              "An unavailable driver must preserve the window and texture");
+        check(Util::ConfigManager().getValue("renderer") == "software", "Failed renderer was saved");
+    }
+}
+
+static void testWorker(Window &window)
+{
+    FixtureNES nes("");
+    check(nes.insertCartridge("session.nes"), "Worker fixture failed to load");
+    R2NES::System::EmulationWorker worker;
+    const auto mainThread = std::this_thread::get_id();
+    std::thread::id emulationThread;
+    std::vector<uint32_t> frame(256 * 240);
+    int completed = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        check(window.prepareFrame(60.0f), "Frame preparation failed");
+        std::copy_n(nes.getPpu().getFrameBuffer(), frame.size(), frame.begin());
+        std::promise<void> presenting;
+        auto ready = presenting.get_future();
+        worker.runBatch([&]
+                        {
+            if (i == 0)
+                emulationThread = std::this_thread::get_id();
+            check(emulationThread != mainThread && emulationThread == std::this_thread::get_id(),
+                  "Emulation must reuse a separate thread");
+            check(ready.wait_for(std::chrono::seconds(2)) == std::future_status::ready, "Presentation did not overlap");
+            while (!nes.isFrameComplete())
+                nes.stepNTSC(true);
+            nes.clearFrameComplete();
+            ++completed; }, [&]
+                        {
+            check(std::this_thread::get_id() == mainThread, "Presentation moved off the main thread");
+            presenting.set_value();
+            window.presentFrame(frame.data()); });
+        check(completed == i + 1, "Emulation must finish before the next menu or input event");
+    }
+    bool caught = false;
+    try
+    {
+        worker.runBatch([&]
+                        { ++completed; }, []
+                        { throw std::runtime_error("presentation failed"); });
+    }
+    catch (const std::runtime_error &)
+    {
+        caught = true;
+    }
+    check(caught && completed == 4, "Presentation failure left a batch in flight");
+    caught = false;
+    try
+    {
+        worker.runBatch([]
+                        { throw std::runtime_error("emulation failed"); }, [] {});
+    }
+    catch (const std::runtime_error &)
+    {
+        caught = true;
+    }
+    check(caught, "Worker exception was lost");
+    worker.runBatch([&]
+                    { ++completed; }, [] {});
+    check(completed == 5, "Worker did not recover after an exception");
 }
 
 static void testAudio()
@@ -285,13 +621,25 @@ static void testViewers(Window &window)
     check(!window.shouldClose(), "Closing viewer closed main window");
 }
 
-int main()
+int main(int argc, char **argv)
 {
     try
     {
         {
             Window window("SDL3 integration", 256, 240, 1);
             check(!window.shouldClose(), "Main window initialization failed");
+#ifdef _WIN32
+            if (argc == 2 && std::string_view(argv[1]) == "--gpu")
+            {
+                testGpu(window);
+                return 0;
+            }
+#endif
+            if (argc == 2 && std::string_view(argv[1]) == "--renderers")
+            {
+                testNativeRenderers(window);
+                return 0;
+            }
             bool effectivePause = false;
             int pauseChanges = 0;
             window.setPauseCallback([&](bool value)
@@ -318,13 +666,34 @@ int main()
             window.setVSync(false);
             window.setVSyncSuppressed(true);
             window.setVSyncSuppressed(false);
-            window.windowResize(2);
             std::array<uint32_t, 256 * 240> pixels{};
             pixels.fill(0xFF336699);
             SDL_Window *mainWindow = findWindow("SDL3 integration");
+            int baseWidth = 0, baseHeight = 0;
+            for (int scale : {1, 3, 4, 2})
+            {
+                const auto key = SDLK_1 + scale - 1;
+                pushKey(mainWindow, SDL_EVENT_KEY_DOWN, key, SDL_KMOD_LCTRL);
+                pushKey(mainWindow, SDL_EVENT_KEY_UP, key, SDL_KMOD_LCTRL);
+                poll(window);
+                int width = 0, height = 0;
+                check(SDL_GetWindowSize(mainWindow, &width, &height), "Could not read window size");
+                if (scale == 1)
+                {
+                    baseWidth = width;
+                    baseHeight = height;
+                }
+                check(width == baseWidth * scale && height == baseHeight * scale,
+                      "Ctrl+number did not apply the requested window scale");
+            }
+            testVideoFilters(window, pixels.data());
+            testRenderMenu(window, mainWindow, pixels.data());
+            testWorker(window);
             window.setCartLoaded(true);
             window.setRomFile("game-%08x-%n.nes");
             window.render(pixels.data(), 60.0f);
+            check(std::string(SDL_GetWindowTitle(mainWindow)).rfind("R2NESV2 - build " R2_APP_VERSION " | FPS: ", 0) == 0,
+                  "Window title must use the CMake project version");
             check(std::strstr(SDL_GetWindowTitle(mainWindow), "game-%08x-%n.nes") != nullptr,
                   "ROM name was interpreted as a format string");
             window.setRomFile("second-%s.nes");

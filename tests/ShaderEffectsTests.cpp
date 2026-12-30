@@ -1,4 +1,5 @@
 #include "Window/NtscShaderPipeline.h"
+#include "GPUShaderCompilation.h"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -13,6 +14,7 @@ int main(int argc, char **argv)
         if (argc != 2)
             throw std::runtime_error("Expected preset path");
         NtscShaderPipeline shader;
+        checkGPUShaderCompilation(argv[1]);
         std::string error;
         if (!shader.initialize(argv[1], error))
             throw std::runtime_error(error);
