@@ -1,4 +1,5 @@
 #include "Window/NtscShaderPipeline.h"
+#include "GPUShaderCompilation.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,7 @@ int main(int argc, char **argv)
     {
         if (argc != 4)
             throw std::runtime_error("Expected preset, stock shader and test directory");
+        checkGPUShaderCompilation(argv[1]);
         std::string error;
         NtscShaderPipeline shader;
         if (!shader.initialize(argv[1], error))
