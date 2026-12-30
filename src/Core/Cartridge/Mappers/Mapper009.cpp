@@ -12,11 +12,17 @@ namespace R2NES::Core
 
     bool Mapper009::supports(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, Configuration config)
     {
-        // MMC2: 4 bits de PRG em bancos de 8 KiB e 5 de CHR em bancos de 4 KiB.
-        // A janela fixa de 24 KiB exige pelo menos 32 KiB de PRG física.
-        return prgBanks >= 2 && prgBanks <= 8 && (prgBanks & (prgBanks - 1)) == 0 &&
+        return supportsBoard(prgBanks, chrBanks, mirror, config, Board::PxROM);
+    }
+
+    bool Mapper009::supportsBoard(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, Configuration config, Board board)
+    {
+        // Os quatro bits do registrador PRG selecionam 8 KiB no MMC2 e 16 KiB no MMC4.
+        const bool mmc4 = board == Board::FxROM;
+        return prgBanks >= 2 && prgBanks <= (mmc4 ? 16 : 8) && (prgBanks & (prgBanks - 1)) == 0 &&
                chrBanks >= 1 && chrBanks <= 16 && (chrBanks & (chrBanks - 1)) == 0 &&
                (mirror == MirrorMode::HORIZONTAL || mirror == MirrorMode::VERTICAL) &&
+               (!mmc4 || config.prgRamSize || config.prgNvRamSize) &&
                (config.prgRamSize == 0 || config.prgRamSize == 8192) &&
                (config.prgNvRamSize == 0 || config.prgNvRamSize == 8192) &&
                !(config.prgRamSize && config.prgNvRamSize);
@@ -26,10 +32,13 @@ namespace R2NES::Core
         : Mapper009(prgBanks, chrBanks, mirror, Configuration{}) {}
 
     Mapper009::Mapper009(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, Configuration config)
-        : Mapper(prgBanks, chrBanks), configuration(config), mirrorMode(mirror), ogMirrorMode(mirror)
+        : Mapper009(prgBanks, chrBanks, mirror, config, Board::PxROM) {}
+
+    Mapper009::Mapper009(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, Configuration config, Board board)
+        : Mapper(prgBanks, chrBanks), board(board), configuration(config), mirrorMode(mirror), ogMirrorMode(mirror)
     {
-        if (!supports(prgBanks, chrBanks, mirror, config))
-            throw std::invalid_argument("Unsupported Mapper 9 memory configuration");
+        if (!supportsBoard(prgBanks, chrBanks, mirror, config, board))
+            throw std::invalid_argument("Unsupported MMC2/MMC4 memory configuration");
         reset();
     }
 
@@ -48,9 +57,22 @@ namespace R2NES::Core
         return true;
     }
 
+    void Mapper009::selectPrg(uint8_t value)
+    {
+        nPRGBankSelect = value & 0x0F;
+        const uint32_t last = nPRGBanks * 2 - 1;
+        if (board == Board::FxROM)
+        {
+            const uint32_t first = (nPRGBankSelect * 2) & last;
+            prg = {first, first + 1, last - 1, last};
+        }
+        else
+            prg = {nPRGBankSelect & last, last - 2, last - 1, last};
+    }
+
     void Mapper009::reset()
     {
-        nPRGBankSelect = 0;
+        selectPrg(0);
         nCHRBankSelect_0_FD = nCHRBankSelect_0_FE = 0;
         nCHRBankSelect_1_FD = nCHRBankSelect_1_FE = 0;
         latch0 = latch1 = LatchState::FE;
@@ -68,10 +90,7 @@ namespace R2NES::Core
         // PxROM padrão não possui RAM; somente a extensão explícita atende esta região.
         if (addr < 0x8000)
             return false;
-        const uint32_t bankCount = nPRGBanks * 2;
-        const uint32_t slot = (addr - 0x8000) / 0x2000;
-        const uint32_t bank = slot == 0 ? nPRGBankSelect & (bankCount - 1) : bankCount - 4 + slot;
-        mapped_addr = bank * 0x2000 + (addr & 0x1FFF);
+        mapped_addr = (prg[(addr - 0x8000) >> 13] << 13) | (addr & 0x1FFF);
         return true;
     }
 
@@ -88,7 +107,7 @@ namespace R2NES::Core
         switch (addr & 0xF000)
         {
         case 0xA000:
-            nPRGBankSelect = data & 0x0F;
+            selectPrg(data);
             break;
         case 0xB000:
             nCHRBankSelect_0_FD = data & 0x1F;
@@ -127,10 +146,11 @@ namespace R2NES::Core
         if (!ppuMapPeek(addr, mapped_addr, data, systemClockCounter))
             return false;
         // Calcula a leitura com o latch anterior. A mudança vale para a próxima.
-        // No MMC2, a metade inferior compara endereços exatos; o MMC4 difere aqui.
-        if (addr == 0x0FD8)
+        // Só o MMC2 compara A0-A2 na tabela inferior. Preserve o offset da leitura acima.
+        const uint16_t trigger = board == Board::FxROM ? addr & 0x1FF8 : addr;
+        if (trigger == 0x0FD8)
             latch0 = LatchState::FD;
-        else if (addr == 0x0FE8)
+        else if (trigger == 0x0FE8)
             latch0 = LatchState::FE;
         else if (addr >= 0x1FD8 && addr <= 0x1FDF)
             latch1 = LatchState::FD;
@@ -190,7 +210,7 @@ namespace R2NES::Core
         }
         // Os registradores retêm seus bits mesmo se linhas físicas estiverem ausentes.
         // Valida o payload completo antes de aplicar qualquer alteração ao mapper.
-        nPRGBankSelect = registers[0];
+        selectPrg(registers[0]);
         nCHRBankSelect_0_FD = registers[1];
         nCHRBankSelect_0_FE = registers[2];
         nCHRBankSelect_1_FD = registers[3];

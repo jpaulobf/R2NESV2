@@ -56,6 +56,15 @@ namespace R2NES::Core
     protected:
         bool isPrgRamWritable() const { return bPRGRAMEnabled && !bPRGRAMWriteProtected; }
 
+        // Saída do MMC3 antes de considerar quais pinos chegam à ROM.
+        uint8_t chrBankOutput(unsigned slot) const
+        {
+            if (bCHRInversion)
+                slot ^= 4;
+            // R0/R1 são sempre pares e cobrem dois bancos consecutivos.
+            return slot < 4 ? (pRegister[slot >> 1] | (slot & 1)) : pRegister[slot - 2];
+        }
+
     private:
         Configuration configuration;
         bool mmc6RamEnabled = false;

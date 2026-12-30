@@ -20,6 +20,7 @@ namespace R2NES::Core
         ~Mapper009();
         static bool supports(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror);
         static bool supports(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, Configuration config);
+        const std::array<uint32_t, 4> *directPrgBanks() const { return &prg; }
         std::vector<uint8_t> getBatteryData() const override;
         bool setBatteryData(const std::vector<uint8_t> &data) override;
 
@@ -38,7 +39,19 @@ namespace R2NES::Core
         void saveState(std::ostream &os) override;
         void loadState(std::istream &is) override;
 
+    protected:
+        enum class Board
+        {
+            PxROM,
+            FxROM
+        };
+        Mapper009(uint16_t prg, uint16_t chr, MirrorMode mirror, Configuration config, Board board);
+        static bool supportsBoard(uint16_t prg, uint16_t chr, MirrorMode mirror, Configuration config, Board board);
+
     private:
+        void selectPrg(uint8_t value);
+        const Board board;
+        std::array<uint32_t, 4> prg{};
         Configuration configuration;
         std::array<uint8_t, 8192> prgRam{};
         enum class LatchState : uint8_t

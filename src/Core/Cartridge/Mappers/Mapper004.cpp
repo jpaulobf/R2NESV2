@@ -397,28 +397,9 @@ namespace R2NES::Core
             pPRGMode[3] = (nPRG8 - 1) % nPRG8;
         }
 
-        if (bCHRInversion)
-        {
-            pCHRMode[0] = pRegister[2] % nCHR1;
-            pCHRMode[1] = pRegister[3] % nCHR1;
-            pCHRMode[2] = pRegister[4] % nCHR1;
-            pCHRMode[3] = pRegister[5] % nCHR1;
-            pCHRMode[4] = (pRegister[0] & 0xFE) % nCHR1;
-            pCHRMode[5] = ((pRegister[0] & 0xFE) + 1) % nCHR1;
-            pCHRMode[6] = (pRegister[1] & 0xFE) % nCHR1;
-            pCHRMode[7] = ((pRegister[1] & 0xFE) + 1) % nCHR1;
-        }
-        else
-        {
-            pCHRMode[0] = (pRegister[0] & 0xFE) % nCHR1;
-            pCHRMode[1] = ((pRegister[0] & 0xFE) + 1) % nCHR1;
-            pCHRMode[2] = (pRegister[1] & 0xFE) % nCHR1;
-            pCHRMode[3] = ((pRegister[1] & 0xFE) + 1) % nCHR1;
-            pCHRMode[4] = pRegister[2] % nCHR1;
-            pCHRMode[5] = pRegister[3] % nCHR1;
-            pCHRMode[6] = pRegister[4] % nCHR1;
-            pCHRMode[7] = pRegister[5] % nCHR1;
-        }
+        // supports() exige capacidades em potências de dois.
+        for (unsigned slot = 0; slot < 8; ++slot)
+            pCHRMode[slot] = chrBankOutput(slot) & (nCHR1 - 1);
     }
 
     uint32_t Mapper004::scrambleAddress(uint32_t address, bool chr) const
