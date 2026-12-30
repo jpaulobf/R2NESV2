@@ -3,6 +3,7 @@
 #include "Core/Bus/Bus.h"
 #include "Core/Cartridge/Cartridge.h"
 #include "Common/Common.h"
+#include "Common/VideoDot.h"
 #include <algorithm>
 #include <iostream>
 #include <utility>
@@ -112,6 +113,9 @@ namespace R2NES::Core
         0xFF9CD9DE, 0xFF9CE3C9, 0xABE9B9FF, 0xCCE9AEFF, 0xF2E5ACFF, 0xFFAEAEAE, 0xFF000000, 0xFF000000};
 
     // Inicialização da variável estática (feita uma única vez no escopo global)
+    const std::array<const uint32_t *, VideoDot::PaletteCount> VideoDot::palettes{
+        nesSystemPalette, PALETTE_SMOOTH, PALETTE_NESTOPIA, PALETTE_WAVEBEAM, PALETTE_CYBER_NEON};
+    static uint32_t paletteBank = 0;
     const uint32_t *PPU::currentPalette = nesSystemPalette;
 
     PPU::PPU()
@@ -142,26 +146,45 @@ namespace R2NES::Core
 
     void PPU::setSystemPalette(PaletteType type)
     {
-        switch (type)
+        const auto index = static_cast<unsigned>(type);
+        const auto bank = index < VideoDot::PaletteCount ? index : 0u;
+        currentPalette = VideoDot::palettes[bank];
+        paletteBank = bank << 16;
+    }
+
+    const uint32_t *PPU::getFrameBuffer() const
+    {
+        if (!raster.empty())
+            std::transform(raster.begin(), raster.end(), frameBuffer.begin(), VideoDot::resolve);
+        return frameBuffer.data();
+    }
+
+    const uint32_t *PPU::videoOutput(bool layers)
+    {
+        if (layers)
         {
-        case PaletteType::DEFAULT:
-            currentPalette = nesSystemPalette;
-            break;
-        case PaletteType::SMOOTH:
-            currentPalette = PALETTE_SMOOTH;
-            break;
-        case PaletteType::NESTOPIA:
-            currentPalette = PALETTE_NESTOPIA;
-            break;
-        case PaletteType::WAVEBEAM:
-            currentPalette = PALETTE_WAVEBEAM;
-            break;
-        case PaletteType::NEON:
-            currentPalette = PALETTE_CYBER_NEON;
-            break;
-        default:
-            currentPalette = nesSystemPalette;
-            break;
+            if (raster.empty())
+                raster.assign(frameBuffer.begin(), frameBuffer.end());
+            return raster.data();
+        }
+        if (!raster.empty())
+        {
+            getFrameBuffer();
+            raster.clear();
+        }
+        return frameBuffer.data();
+    }
+
+    // No modo ilimitado a posição X é fixa durante a linha. Só descartamos
+    // sprites fora da coluna, preservando a ordem das leituras do mapper.
+    void PPU::indexSprites()
+    {
+        const int count = std::clamp(scanlineSpriteCount, 0, 64);
+        firstSpriteAtX.fill(static_cast<uint8_t>(count));
+        for (int i = count - 1; i >= 0; --i)
+        {
+            const int x = currentSprites[i].x;
+            std::fill_n(firstSpriteAtX.begin() + x, std::min(8, 256 - x), static_cast<uint8_t>(i));
         }
     }
 
@@ -1436,6 +1459,8 @@ namespace R2NES::Core
             {
                 std::swap(currentSprites, nextSprites);
                 scanlineSpriteCount = nextScanlineSpriteCount;
+                if (unlimitedSprites)
+                    indexSprites();
             }
             spriteFetchOccurred = false;
             nextScanlineSpriteCount = 0;
@@ -1449,33 +1474,29 @@ namespace R2NES::Core
         {
             // Cada unidade de sprite mantém um contador X e dois shifters de
             // padrão. A amostra do dot é obtida antes de avançar os shifters.
-            std::array<uint8_t, 8> hardwareSpritePixels{};
+            int firstOpaque = 8;
+            uint8_t hardwarePixel = 0;
+            const bool earlyPixel = scanline == 0 && cycle == 1 && oddFrameFirstPixel && renderingEnabled;
             for (int i = 0; i < std::min(scanlineSpriteCount, 8); ++i)
             {
                 SpriteFetchUnit &sprite = currentSprites[i];
-                if (scanline == 0 && cycle == 1 && oddFrameFirstPixel && renderingEnabled)
+                // Ao omitir o último dot do pré-render, x=0 precede a contagem X.
+                if (sprite.xCounter && !earlyPixel)
                 {
-                    // Ao omitir o último dot do pré-render, o primeiro pixel
-                    // sai em x=0 antes do início da contagem X.
-                    hardwareSpritePixels[i] = static_cast<uint8_t>(((sprite.patternLow >> 7) & 1) |
-                                                                   (((sprite.patternHigh >> 7) & 1) << 1));
-                    sprite.patternLow <<= 1;
-                    sprite.patternHigh <<= 1;
-                }
-                else if (sprite.xCounter > 0)
-                {
-                    // A contagem X continua mesmo em forced blanking.
                     --sprite.xCounter;
+                    continue;
                 }
-                else if (renderingEnabled)
+                if (!renderingEnabled)
+                    continue;
+                // Mesmo depois de encontrar o primeiro sprite opaco, todos avançam.
+                if (!unlimitedSprites && !hardwarePixel && sprite.oamIndex < 64)
                 {
-                    // Os shifters, ao contrário dos contadores, param.
-                    hardwareSpritePixels[i] = static_cast<uint8_t>(
-                        ((sprite.patternLow >> 7) & 0x01) |
-                        (((sprite.patternHigh >> 7) & 0x01) << 1));
-                    sprite.patternLow <<= 1;
-                    sprite.patternHigh <<= 1;
+                    hardwarePixel = (sprite.patternLow >> 7) | ((sprite.patternHigh >> 6) & 2);
+                    if (hardwarePixel)
+                        firstOpaque = i;
                 }
+                sprite.patternLow <<= 1;
+                sprite.patternHigh <<= 1;
             }
 
             uint8_t bgPixelColor = 0;
@@ -1500,22 +1521,10 @@ namespace R2NES::Core
                 bgPaletteIndex = (bg_pal1 << 1) | bg_pal0;
             }
 
-            // Resolve a cor do background
-            uint16_t bgPaletteAddr = 0x3F00 + (bgPaletteIndex * 4) + bgPixelColor;
-            if (bgPixelColor == 0)
-                bgPaletteAddr = 0x3F00;
-
-            // Apenas desenha no framebuffer se a renderização de tiles estiver habilitada
-            if (tilesEnabled)
-            {
-                frameBuffer[scanline * 256 + (cycle - 1)] = currentPalette[readPalette(bgPaletteAddr) & 0x3F];
-            }
-            else
-            {
-                // Se a renderização de tiles estiver desabilitada, preenchemos o fundo com a cor universal
-                // para evitar o efeito de "rastro" dos sprites. A cor universal está em $3F00.
-                frameBuffer[scanline * 256 + (cycle - 1)] = currentPalette[readPalette(0x3F00) & 0x3F];
-            }
+            const auto offset = scanline * 256 + cycle - 1;
+            const auto bgEntry = tilesEnabled && bgPixelColor ? bgPaletteIndex * 4 + bgPixelColor : 0;
+            const uint32_t background = paletteTable[bgEntry] & 63;
+            uint32_t spriteSample = 0;
 
             // --- Renderização de Sprites (Otimizada para este ciclo) ---
             bool spriteShouldRender = (activeMask & 0x10) != 0;
@@ -1527,7 +1536,8 @@ namespace R2NES::Core
             {
                 const int spriteCount = std::clamp(scanlineSpriteCount, 0,
                                                    unlimitedSprites ? static_cast<int>(currentSprites.size()) : 8);
-                for (int j = 0; j < spriteCount; j++)
+                const int first = unlimitedSprites ? firstSpriteAtX[cycle - 1] : firstOpaque;
+                for (int j = first; j < spriteCount; ++j)
                 {
                     const SpriteFetchUnit &sprite = currentSprites[j];
                     const uint8_t i = sprite.oamIndex;
@@ -1542,7 +1552,7 @@ namespace R2NES::Core
 
                     if (!unlimitedSprites)
                     {
-                        spritePixelColor = hardwareSpritePixels[j];
+                        spritePixelColor = hardwarePixel;
                     }
                     else
                     {
@@ -1593,20 +1603,27 @@ namespace R2NES::Core
                         sprite0HitPending = true;
                     }
 
-                    const bool priority = (spriteAttrib & 0x20) == 0;
-                    if (priority || bgPixelColor == 0)
+                    if (spritesEnabled)
                     {
-                        const uint8_t spritePalette = (spriteAttrib & 0x03) + 4;
-                        const uint16_t palAddr = 0x3F00 + (spritePalette * 4) + spritePixelColor;
-
-                        if (spritesEnabled)
-                        {
-                            frameBuffer[scanline * 256 + (cycle - 1)] = currentPalette[readPalette(palAddr) & 0x3F];
-                        }
+                        const auto entry = 16 + (spriteAttrib & 3) * 4 + spritePixelColor;
+                        spriteSample = VideoDot::SpriteVisible | ((paletteTable[entry] & 63u) << 8);
+                        if (spriteAttrib & 0x20)
+                            spriteSample |= VideoDot::BehindBackground;
                     }
 
                     break;
                 }
+            }
+
+            if (raster.empty())
+            {
+                const bool spriteWins = spriteSample && (!bgPixelColor || !(spriteSample & VideoDot::BehindBackground));
+                frameBuffer[offset] = currentPalette[spriteWins ? (spriteSample >> 8) & 63 : background];
+            }
+            else
+            {
+                raster[offset] = paletteBank | background | spriteSample |
+                                 (bgPixelColor ? VideoDot::BackgroundOpaque : 0u);
             }
 
             // ZAPPER
@@ -1614,8 +1631,8 @@ namespace R2NES::Core
             if ((cycle - 1) >= zapperX - 2 && (cycle - 1) <= zapperX + 2 &&
                 scanline >= zapperY - 2 && scanline <= zapperY + 2)
             {
-                // Pegamos a cor final que foi parar no framebuffer para este pixel
-                uint32_t finalPixelColor = frameBuffer[scanline * 256 + (cycle - 1)];
+                // A pistola precisa da luz neste ciclo, sem aguardar a GPU.
+                const uint32_t finalPixelColor = raster.empty() ? frameBuffer[offset] : VideoDot::resolve(raster[offset]);
                 // Se o brilho for alto (ex: branco do flash do pato), detecta luz.
                 // No seu palette, branco é 0xFFFCFCFC. Vamos checar se o canal R é alto.
                 if (((finalPixelColor >> 16) & 0xFF) > 0xEE)
@@ -1730,6 +1747,7 @@ namespace R2NES::Core
         // Limpa o buffer de imagem para preto ao resetar/descarregar
         std::fill(oamMemory.begin(), oamMemory.end(), 0xFF); // Move sprites para fora da tela
         std::fill(frameBuffer.begin(), frameBuffer.end(), 0xFF000000);
+        std::fill(raster.begin(), raster.end(), 0xFF000000);
     }
 
     void PPU::saveState(std::ostream &os)
@@ -1788,7 +1806,7 @@ namespace R2NES::Core
         os.write(reinterpret_cast<const char *>(nextSprites.data()), sizeof(nextSprites));
         os.write(reinterpret_cast<const char *>(oamMemory.data()), oamMemory.size());
         os.write(reinterpret_cast<const char *>(paletteTable.data()), paletteTable.size());
-        os.write(reinterpret_cast<const char *>(frameBuffer.data()), frameBuffer.size() * sizeof(frameBuffer[0]));
+        os.write(reinterpret_cast<const char *>(getFrameBuffer()), frameBuffer.size() * sizeof(frameBuffer[0]));
         os.write(reinterpret_cast<const char *>(&tilesEnabled), sizeof(tilesEnabled));
         os.write(reinterpret_cast<const char *>(&spritesEnabled), sizeof(spritesEnabled));
         os.write(reinterpret_cast<const char *>(&pendingMapperRead), sizeof(pendingMapperRead));
@@ -1863,6 +1881,8 @@ namespace R2NES::Core
         is.read(reinterpret_cast<char *>(oamMemory.data()), oamMemory.size());
         is.read(reinterpret_cast<char *>(paletteTable.data()), paletteTable.size());
         is.read(reinterpret_cast<char *>(frameBuffer.data()), frameBuffer.size() * sizeof(frameBuffer[0]));
+        if (!raster.empty())
+            std::copy(frameBuffer.begin(), frameBuffer.end(), raster.begin());
         readStateBool(is, tilesEnabled);
         readStateBool(is, spritesEnabled);
         is.read(reinterpret_cast<char *>(&pendingMapperRead), sizeof(pendingMapperRead));
@@ -1885,5 +1905,7 @@ namespace R2NES::Core
                    secondaryOamAddress > secondaryOam.size() || secondaryOamClearAddress > 31 ||
                    (pendingOamCorruptionRow != 0xFF && pendingOamCorruptionRow > 31)))
             is.setstate(std::ios::failbit);
+        if (is && unlimitedSprites)
+            indexSprites();
     }
 }

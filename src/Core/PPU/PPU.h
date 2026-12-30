@@ -49,7 +49,12 @@ namespace R2NES::Core
         bool getZapperLightSense() const { return zapperLightDetected; }
 
         void clearFrameComplete() { frameComplete = false; }
-        void setUnlimitedSprites(bool enabled) { unlimitedSprites = enabled; }
+        void setUnlimitedSprites(bool enabled)
+        {
+            unlimitedSprites = enabled;
+            if (enabled)
+                indexSprites();
+        }
 
         void setTilesEnabled(bool enabled) { tilesEnabled = enabled; }
         void setSpritesEnabled(bool enabled) { spritesEnabled = enabled; }
@@ -70,7 +75,9 @@ namespace R2NES::Core
         std::vector<uint32_t> getPatternTablePixels(uint8_t patternTableIndex, uint8_t paletteIndex = 0) const;
 
         // Retorna o ponteiro para o buffer de pixels (256x240)
-        const uint32_t *getFrameBuffer() const { return frameBuffer.data(); }
+        const uint32_t *getFrameBuffer() const;
+        // Alterna a captura de camadas e devolve o quadro no formato solicitado.
+        const uint32_t *videoOutput(bool layers);
 
     private:
         CpuReadPhaseCallback cpuReadPhaseCallback = nullptr;
@@ -87,8 +94,9 @@ namespace R2NES::Core
         // Memória OAM (Object Attribute Memory) - 64 sprites * 4 bytes
         std::array<uint8_t, 256> oamMemory;
 
-        // Buffer de saída de imagem (RGBA8888)
-        std::array<uint32_t, 256 * 240> frameBuffer;
+        // O buffer ARGB continua disponível para estados, miniaturas e filtros.
+        mutable std::array<uint32_t, 256 * 240> frameBuffer;
+        std::vector<uint32_t> raster;
 
         // Zapper State
         int zapperX = -1, zapperY = -1;
@@ -168,6 +176,9 @@ namespace R2NES::Core
         // Additional entries are used only by the unlimited-sprites debug option.
         std::array<SpriteFetchUnit, 64> currentSprites{};
         std::array<SpriteFetchUnit, 64> nextSprites{};
+        // Índice derivado, sem impacto no formato dos save states.
+        std::array<uint8_t, 256> firstSpriteAtX{};
+        void indexSprites();
         int scanlineSpriteCount = 0;
         int nextScanlineSpriteCount = 0;
         bool spriteFetchOccurred = false;
