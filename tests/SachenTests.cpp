@@ -149,6 +149,29 @@ static void generated(const std::filesystem::path &dir)
     auto unknown = unif(false);
     unknown[40] = 'X';
     check(!decodeSachenUNIF(unknown, normalized, error), "Unknown board accepted");
+    Cartridge::LoadInfo info;
+    Cartridge rejected(unknown, &info);
+    check(!rejected.isValid() && info.unif.unsupported && info.unif.name == "XNL-SA-016-1M" &&
+              info.mapper == -1 && !info.missingMapper,
+          "Lost UNIF board diagnostic");
+    auto newer = unif(false);
+    newer[4] = 8;
+    Cartridge version(newer, &info);
+    check(!version.isValid() && info.mapper == 79 && info.unif.name == "SA-016-1M" &&
+              !info.unif.unsupported && info.unifError == "Unsupported UNIF version",
+          "UNIF version failure mistaken for missing mapper");
+    Cartridge supported(unif(false), &info);
+    check(supported.isValid() && info.mapper == 79 && !info.unif.unsupported && info.unifError.empty(),
+          "Stale UNIF diagnostic");
+    Bytes nes2(16 + 16384, 0);
+    std::copy_n("NES\x1a", 4, nes2.begin());
+    nes2[4] = 1;
+    nes2[6] = 0x70;
+    nes2[7] = 0x68;
+    nes2[8] = 0x31;
+    Cartridge missing(nes2, &info);
+    check(!missing.isValid() && info.missingMapper && info.mapper == 0x167 && info.submapper == 3,
+          "Lost NES 2.0 mapper or submapper bits");
 }
 static Bytes boardImage(const std::string &board, uint8_t mirror, unsigned prgSize = 65536, unsigned chrSize = 65536)
 {
@@ -344,6 +367,7 @@ static void boot(const char *path)
     check(nes.saveState(after) && after.str() == bytes, "Real ROM state round trip failed");
     std::cout << "Boot: " << path << "; frames=" << frames << "; hash=" << nes.getBus().cart->getRomHash() << "; visible video and state restore OK\n";
 }
+
 int main(int argc, char **argv)
 {
     try
