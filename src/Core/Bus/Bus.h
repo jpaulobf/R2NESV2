@@ -5,11 +5,11 @@
 #include "Common/Common.h"
 #include "Core/IO/Joysticks.h"
 #include "Core/CPU/CPU.h"
+#include "Core/Cartridge/Cartridge.h"
 
 namespace R2NES::Core
 {
     class RAM;
-    class Cartridge;
     class PPU;
     class APU;
     class CPU;
@@ -75,12 +75,26 @@ namespace R2NES::Core
 
         // Leitura/escrita pela PPU (área de VRAM/cartucho).
         // Retornam true se o cartucho tratou a operação.
-        bool ppuRead(uint16_t addr, uint8_t &data, PpuReadContext context = PpuReadContext::Cpu) const;
-        bool ppuPeek(uint16_t addr, uint8_t &data) const;
+        bool ppuRead(uint16_t addr, uint8_t &data, PpuReadContext context = PpuReadContext::Cpu) const
+        {
+            // Delegar leitura de VRAM ao cartucho (CHR/RAM mapeada). Retorna true se tratada.
+            if (cart)
+                return cart->ppuRead(addr, data, systemClockCounter, context);
+            return false;
+        }
+        bool ppuPeek(uint16_t addr, uint8_t &data, PpuReadContext context = PpuReadContext::Cpu) const;
         bool ppuReadSprite(uint16_t addr, uint8_t &data) const;
         bool ppuWrite(uint16_t addr, uint8_t data);
-        void ppuReadOccurred(uint16_t addr);
-        void ppuBackgroundTile(int16_t scanline, uint8_t column);
+        void ppuReadOccurred(uint16_t addr)
+        {
+            if (cart)
+                cart->ppuReadOccurred(addr);
+        }
+        void ppuBackgroundTile(int16_t scanline, uint8_t column)
+        {
+            if (cart)
+                cart->ppuBackgroundTile(scanline, column);
+        }
 
         // Notificação de início de scanline para o cartucho (mappers que usam scanline IRQs).
         void ppuScanlineStart();
@@ -105,7 +119,11 @@ namespace R2NES::Core
         void setZapperTrigger(bool pulled);
 
         // Chamada quando o endereço da PPU foi atualizado (útil para debug/overlays).
-        void ppuAddressUpdated(uint16_t addr);
+        void ppuAddressUpdated(uint16_t addr)
+        {
+            if (cart)
+                cart->ppuAddressUpdated(addr, systemClockCounter);
+        }
 
     public:
         // Ponteiros para componentes conectados (podem ser null se não conectados).
@@ -136,7 +154,7 @@ namespace R2NES::Core
         bool probedCpuWrite = false;
         uint16_t probedCpuAddress = 0;
         bool controllerStrobeOutput = false;
-        uint8_t readCpuDevice(uint16_t addr, bool readOnly, bool &internalApuRead, bool skipCartridge = false);
+        uint8_t readCpuIo(uint16_t addr, bool readOnly, bool &internalApuRead);
         // Estado interno da Pistola Zapper (gatilho)
         bool zapperTrigger = false;
     };

@@ -112,8 +112,14 @@ namespace R2NES::Core
             return 0;
         }
         bool internalApuRead = false;
-        const uint8_t original = readCpuDevice(addr, readOnly, internalApuRead);
-        const uint8_t value = cheats.filterRead(addr, original);
+        uint8_t original = cpuDataBus;
+        // A RAM interna ocupa quatro espelhos. A notificação ao mapper usa
+        // o dado original, inclusive quando um cheat altera o valor lido.
+        if (addr < 0x2000)
+            original = ram ? ram->read(addr & 0x07FF) : 0;
+        else if (!cart || !cart->cpuRead(addr, original, readOnly))
+            original = readCpuIo(addr, readOnly, internalApuRead);
+        const uint8_t value = cheats.isEnabled() ? cheats.filterRead(addr, original) : original;
         if (!readOnly)
         {
             cpuInternalBusBit5 = value & 0x20;
@@ -160,7 +166,7 @@ namespace R2NES::Core
                 // Os controles ainda recebem o pulso de leitura. Quando a
                 // fonte da DMA dirige o barramento, seu dado prevalece.
                 bool internalApuRead = false;
-                const uint8_t controller = readCpuDevice(reg, false, internalApuRead, true);
+                const uint8_t controller = readCpuIo(reg, false, internalApuRead);
                 if (!externalDriven)
                     original = controller;
             }
@@ -189,27 +195,15 @@ namespace R2NES::Core
     void Bus::clockDmcRegisterConflict(uint16_t addr)
     {
         bool internalApuRead = false;
-        const uint8_t value = readCpuDevice(addr, false, internalApuRead, true);
+        const uint8_t value = readCpuIo(addr, false, internalApuRead);
         if (!internalApuRead)
             cpuDataBus = value;
     }
 
-    uint8_t Bus::readCpuDevice(uint16_t addr, bool readOnly, bool &internalApuRead, bool skipCartridge)
+    uint8_t Bus::readCpuIo(uint16_t addr, bool readOnly, bool &internalApuRead)
     {
-        uint8_t data = cpuDataBus;
-        // Leitura delegada ao cartucho primeiro (mappers podem prover ROM/RAM mapeada)
-        if (!skipCartridge && cart && cart->cpuRead(addr, data, readOnly))
-        {
-            // Cartucho supriu o dado
-            return data;
-        }
-        // Leitura da RAM interna
-        else if (addr >= 0x0000 && addr <= 0x1FFF)
-        {
-            return ram ? ram->read(addr & 0x07FF) : 0x00;
-        }
         // Registradores da PPU
-        else if (addr >= 0x2000 && addr <= 0x3FFF)
+        if (addr >= 0x2000 && addr <= 0x3FFF)
         {
             return ppu ? ppu->cpuRead(addr, readOnly) : 0x00;
         }
@@ -258,27 +252,7 @@ namespace R2NES::Core
             return out;
         }
 
-        return data;
-    }
-
-    bool Bus::ppuRead(uint16_t addr, uint8_t &data, PpuReadContext context) const
-    {
-        // Delegar leitura de VRAM ao cartucho (CHR/RAM mapeada). Retorna true se tratada.
-        if (cart)
-            return cart->ppuRead(addr, data, systemClockCounter, context);
-        return false;
-    }
-
-    void Bus::ppuReadOccurred(uint16_t addr)
-    {
-        if (cart)
-            cart->ppuReadOccurred(addr);
-    }
-
-    void Bus::ppuBackgroundTile(int16_t scanline, uint8_t column)
-    {
-        if (cart && cart->getMapper())
-            cart->getMapper()->onPpuBackgroundTile(scanline, column);
+        return cpuDataBus;
     }
 
     bool Bus::ppuReadSprite(uint16_t addr, uint8_t &data) const
@@ -289,16 +263,10 @@ namespace R2NES::Core
         return false;
     }
 
-    bool Bus::ppuPeek(uint16_t addr, uint8_t &data) const
+    bool Bus::ppuPeek(uint16_t addr, uint8_t &data, PpuReadContext context) const
     {
-        // O visualizador não deve acionar os latches de CHR do MMC2.
-        return cart && cart->ppuPeek(addr, data, systemClockCounter);
-    }
-
-    void Bus::ppuAddressUpdated(uint16_t addr)
-    {
-        if (cart)
-            cart->ppuAddressUpdated(addr, systemClockCounter);
+        // Consultas visuais não apresentam endereço nem geram pulsos de leitura.
+        return cart && cart->ppuPeek(addr, data, systemClockCounter, context);
     }
 
     void Bus::ppuScanlineStart()
