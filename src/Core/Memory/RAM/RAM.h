@@ -15,7 +15,10 @@ namespace R2NES::Core
         void write(uint16_t addr, uint8_t data);
 
         // Leitura de um byte da RAM
-        uint8_t read(uint16_t addr) const;
+        uint8_t read(uint16_t addr) const
+        {
+            return addr < data.size() ? data[addr] : 0x00;
+        }
 
         // Retorna o tamanho da RAM
         size_t getSize() const { return data.size(); }

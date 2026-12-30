@@ -20,11 +20,6 @@ namespace R2NES::Core
         }
     }
 
-    uint8_t RAM::read(uint16_t addr) const
-    {
-        return (addr < data.size()) ? data[addr] : 0x00;
-    }
-
     void RAM::saveState(std::ostream &os)
     {
         os.write(reinterpret_cast<const char *>(data.data()), data.size());
