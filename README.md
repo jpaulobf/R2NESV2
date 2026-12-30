@@ -16,6 +16,11 @@ R2NES V2 is a NES emulator written in C++17, using SDL3 and Dear ImGui. It runs 
 - Background and sprite rendering, scrolling, Sprite 0 Hit, selectable palettes and scanlines, and detailed PPU register and OAM behavior.
 - Pulse, triangle, noise, and DMC audio, with individual channel controls, plus Sunsoft 5B expansion audio.
 - Selectable NTSC and PAL console timing under **Display → Console Region**; changing region resets the console.
+- Emulation runs on a dedicated thread while the main thread presents a snapshot of the previous frame.
+- **Display → Render** switches between Software, DirectX 11, OpenGL and Vulkan. Windows defaults to DirectX 11. Linux uses SDL's default. R2NES remembers your selection. If a switch fails, the current renderer stays active.
+- On Windows, **Display → Render with GPU** uses a DirectX 12 compute shader to combine background and sprites, select palette colors and apply scanlines. It starts off. Disable it to return to the previous renderer. PPU timing, mapper accesses, Sprite 0 Hit and Zapper detection stay on the CPU. All five shader presets run directly on the DirectX 12 output texture, without a frame readback to the CPU.
+- **Display → Pixel Art** is the default SDL filter. Selecting **Bilinear Filter** replaces it and vice versa. Uncheck the active filter to use nearest-neighbor sampling. Shaders use their own filtering.
+- **Display → Integer Scaling** centers the largest whole-number multiple of the visible NES image. It defaults to off, remembers your choice, and leaves Fullscreen Stretched unchanged.
 - Configurable keyboard controls, up to two gamepads, turbo buttons, and mouse-controlled Zapper.
 - Three save-state slots, battery saves for supported boards, rewind with selectable precision, fast forward, and optional CPU overclock.
 - Game Genie and RAM cheats, with master and individual entry controls.
@@ -44,7 +49,8 @@ Load a `.nes`, `.unf`, `.unif`, or `.zip` image from the **File** menu. Enable r
 | Rewind | Hold Caps Lock |
 | Pause | P or Pause |
 | Save state / Load state | F5 / F6 |
-| Window scale | F7–F10 |
+| Open ROM | Ctrl+O |
+| Window scale (1x–4x) | Ctrl+1 through Ctrl+4 |
 | Borderless fullscreen | F11 |
 | Reset | F12 |
 | Zapper trigger | Left mouse button |
@@ -62,7 +68,7 @@ R2NES is actively developed. Mapper support and the Accuracy Coin result do not 
 - Mapper 23 supports the iNES VRC4-compatible superset and NES 2.0 submappers 1 (VRC4f), 2 (VRC4e) and 3 (VRC2b); see the [test documentation](tests/README.md) for memory limits. Mapper 147 supports the 72-pin latch variant; the JV001 variant is not implemented. Mapper 150 supports the CPU D2 pad setting.
 - Mapper 27 uses the VRC4 core with direct A0/A1 decoding. Mapper 52 supports the MMC3 multicart variant; mixed CHR-ROM/CHR-RAM submappers are not implemented. Mapper 83 supports single-game submappers 0 and 1, while mapper 91 supports submapper 0. Mapper 210 supports Namco 175 and 340 boards.
 - Known legacy dumps of *Mortal Kombat 2* (CRC `60BFEB0C`) and *Mario 7-in-1* (CRC `68FE207F`) receive content-specific mapper or CHR bank-order corrections. The original ROM and its save identifier are preserved.
-- Video uses SDL3's `SDL_Renderer`. On Windows, the built-in shader effects use Direct3D 11 and include Scanlines, HQ2, ScaleFX, CRT and CRT 3D.
+- Video uses SDL3's `SDL_Renderer`. On Windows, Gauss Scanlines, HQ2, ScaleFX, CRT and CRT 3D use Direct3D 12 with **Render with GPU** enabled and Direct3D 11 otherwise.
 
 See the [compatibility list](COMPATIBILITY_LIST.md) for game observations and the [test documentation](tests/README.md) for board details, automated checks, and known limitations.
 
