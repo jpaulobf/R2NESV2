@@ -24,6 +24,18 @@ namespace R2NES::Core
         constexpr uint32_t PpuIoBusDecayDots = 64000;
         // NES NTSC ignora escritas nesses registradores por ~29.658 clocks da CPU.
         constexpr uint32_t PpuRegisterWriteLockoutDots = 29658u * 3u;
+        constexpr uint8_t ZapperStateFlag = 0x10;
+        constexpr int ZapperMaxDots = 26 * 341;
+
+        // Espalha cada bit do plano CHR para o bit baixo do respectivo pixel.
+        constexpr auto patternPlane = []
+        {
+            std::array<uint32_t, 256> table{};
+            for (unsigned value = 0; value < table.size(); ++value)
+                for (unsigned bit = 0; bit < 8; ++bit)
+                    table[value] |= ((value >> bit) & 1u) << (4 * bit);
+            return table;
+        }();
     }
 
     // Paleta de cores padrão do NES (64 cores ARGB)
@@ -112,11 +124,33 @@ namespace R2NES::Core
         0xFFFFFFFF, 0xFFD4A9FF, 0xFFBDCCFF, 0xFFC3D5FF, 0xFFBDEBFF, 0xFFBDF7EE, 0xFFC4F7CE, 0xCEEFB1FF,
         0xFF9CD9DE, 0xFF9CE3C9, 0xABE9B9FF, 0xCCE9AEFF, 0xF2E5ACFF, 0xFFAEAEAE, 0xFF000000, 0xFF000000};
 
-    // Inicialização da variável estática (feita uma única vez no escopo global)
-    const std::array<const uint32_t *, VideoDot::PaletteCount> VideoDot::palettes{
-        nesSystemPalette, PALETTE_SMOOTH, PALETTE_NESTOPIA, PALETTE_WAVEBEAM, PALETTE_CYBER_NEON};
-    static uint32_t paletteBank = 0;
-    const uint32_t *PPU::currentPalette = nesSystemPalette;
+    // Aproximação RGB para as paletas artísticas. Cada bit de ênfase atenua
+    // os outros dois canais em 25%. A CPU e o shader usam a mesma tabela.
+    const VideoDot::ColorTable VideoDot::colors = []
+    {
+        const uint32_t *const presets[] = {
+            nesSystemPalette, PALETTE_SMOOTH, PALETTE_NESTOPIA, PALETTE_WAVEBEAM, PALETTE_CYBER_NEON};
+        ColorTable table{};
+        for (unsigned bank = 0; bank < BankCount; ++bank)
+        {
+            const unsigned emphasis = bank / PaletteCount;
+            for (unsigned i = 0; i < 64; ++i)
+            {
+                const uint32_t color = presets[bank % PaletteCount][i];
+                auto channel = [=](unsigned shift, unsigned bit)
+                {
+                    unsigned value = (color >> shift) & 255;
+                    for (unsigned flag : {1u, 2u, 4u})
+                        if (flag != bit && (emphasis & flag))
+                            value = (value * 3 + 2) / 4;
+                    return value << shift;
+                };
+                table[bank * 64 + i] = (color & 0xff000000u) | channel(16, 1) | channel(8, 2) | channel(0, 4);
+            }
+        }
+        return table;
+    }();
+    static unsigned paletteBank = 0;
 
     PPU::PPU()
     {
@@ -141,15 +175,95 @@ namespace R2NES::Core
 
     const uint32_t *PPU::getSystemPalette()
     {
-        return currentPalette;
+        return VideoDot::colors.data() + paletteBank * 64;
     }
 
     void PPU::setSystemPalette(PaletteType type)
     {
         const auto index = static_cast<unsigned>(type);
-        const auto bank = index < VideoDot::PaletteCount ? index : 0u;
-        currentPalette = VideoDot::palettes[bank];
-        paletteBank = bank << 16;
+        paletteBank = index < VideoDot::PaletteCount ? index : 0u;
+    }
+
+    bool PPU::zapperConnected() const
+    {
+        return bus && bus->joysticks && bus->joysticks->port2Device == IO::DeviceType::Zapper;
+    }
+
+    bool PPU::getZapperLightSense() const
+    {
+        return cycle < zapperLightUntil && zapperConnected();
+    }
+
+    void PPU::setZapperPos(int x, int y)
+    {
+        if (x < 0 || x >= 256 || y < 0 || y >= 240 || !zapperConnected())
+            x = y = -1;
+        if (x == zapperX && y == zapperY)
+            return;
+        zapperX = x;
+        zapperY = y;
+        prepareZapperLine(0);
+    }
+
+    void PPU::prepareZapperLine(int elapsedDots)
+    {
+        zapperNextDot = 0; // Nenhum pixel visível usa o dot 0.
+        zapperCharge = 0;
+        if (zapperX < 0 || !zapperConnected())
+        {
+            zapperLightUntil = 0;
+            return;
+        }
+        // A luz também decai no VBlank e durante o pré-render curto do NTSC.
+        zapperLightUntil = std::max(0, zapperLightUntil - elapsedDots);
+        if (scanline >= 0 && scanline < 240 && std::abs(scanline - zapperY) <= 2)
+        {
+            // O pixel X aparece no dot X + 1. A mira pode mudar no meio da linha.
+            const int first = std::max(1, zapperX - 1);
+            zapperLastDot = std::min(256, zapperX + 3);
+            if (cycle <= zapperLastDot)
+                zapperNextDot = std::max<int>(cycle, first);
+        }
+    }
+
+    void PPU::sampleZapper(unsigned color)
+    {
+        zapperNextDot = cycle < zapperLastDot ? cycle + 1 : 0;
+        // Índice já mascarado pela PPU. Usa a paleta de referência com a
+        // ênfase do dot, independentemente da paleta escolhida pelo usuário.
+        const uint32_t rgb = VideoDot::colors[emphasisBank * 64 + color];
+        const int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+        const int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
+        if (!luma)
+            return;
+        zapperCharge += luma;
+        const int width = zapperLastDot - std::max(1, zapperX - 1) + 1;
+        // Aproximação da resposta do sensor às faixas de cinza $00, $10 e
+        // $20/$30 medidas com Zap Ruder (https://www.nesdev.org/wiki/Zapper).
+        const int lines = zapperCharge >= 220 * width ? 26 : zapperCharge >= 140 * width ? 24
+                                                         : zapperCharge >= 75 * width    ? 19
+                                                                                         : 0;
+        if (lines)
+            zapperLightUntil = std::max(zapperLightUntil, cycle + 1 + lines * 341);
+    }
+
+    void PPU::updateColorMask()
+    {
+        colorMask = (ppuMask & 1) ? 0x30 : 0x3f;
+        unsigned emphasis = ppuMask >> 5;
+        if (pal) // A PPU PAL troca os bits de vermelho e verde.
+            emphasis = (emphasis & 4) | ((emphasis & 1) << 1) | ((emphasis & 2) >> 1);
+        emphasisBank = emphasis * VideoDot::PaletteCount;
+        refreshRenderPalette();
+    }
+
+    void PPU::refreshRenderPalette()
+    {
+        // Apenas a composição trata o pixel zero de cada paleta como backdrop.
+        // PPUDATA e forced blank continuam lendo a entrada original.
+        for (size_t i = 0; i < renderPalette.size(); ++i)
+            renderPalette[i] = paletteTable[i] & colorMask;
+        renderPalette[4] = renderPalette[8] = renderPalette[12] = renderPalette[0];
     }
 
     const uint32_t *PPU::getFrameBuffer() const
@@ -175,17 +289,117 @@ namespace R2NES::Core
         return frameBuffer.data();
     }
 
-    // No modo ilimitado a posição X é fixa durante a linha. Só descartamos
-    // sprites fora da coluna, preservando a ordem das leituras do mapper.
-    void PPU::indexSprites()
+    uint16_t PPU::spritePatternAddress(const SpriteFetchUnit &sprite, int row) const
     {
-        const int count = std::clamp(scanlineSpriteCount, 0, 64);
-        firstSpriteAtX.fill(static_cast<uint8_t>(count));
-        for (int i = count - 1; i >= 0; --i)
+        const int spriteHeight = (ppuCtrl & 0x20) ? 16 : 8;
+        row &= spriteHeight - 1;
+        if (sprite.attributes & 0x80)
+            row = spriteHeight - 1 - row;
+        if (spriteHeight == 16)
         {
-            const int x = currentSprites[i].x;
-            std::fill_n(firstSpriteAtX.begin() + x, std::min(8, 256 - x), static_cast<uint8_t>(i));
+            const uint16_t table = (sprite.tile & 1) ? 0x1000 : 0;
+            const uint8_t tile = (sprite.tile & 0xFE) + (row >> 3);
+            return table + (uint16_t(tile) << 4) + (row & 7);
         }
+        return ((ppuCtrl & 8) ? 0x1000 : 0) + (uint16_t(sprite.tile) << 4) + row;
+    }
+
+    // Os oito slots do hardware já foram buscados na linha anterior. Só a
+    // composição usa as entradas restantes, sem modificar OAM2, /RD ou A12.
+    void PPU::prepareExtraSprites()
+    {
+        if (!bus || scanline <= 0 || scanline >= 240 || scanlineSpriteCount != 8)
+            return;
+
+        auto &sprites = currentBank();
+        const int height = (ppuCtrl & 0x20) ? 16 : 8;
+        for (int i = sprites[7].oamIndex + 1; i < 64 && scanlineSpriteCount < 64; ++i)
+        {
+            const uint8_t *oam = oamMemory.data() + i * 4;
+            const int row = scanline - oam[0] - 1;
+            if (row < 0 || row >= height)
+                continue;
+
+            auto &sprite = sprites[scanlineSpriteCount++];
+            sprite = SpriteFetchUnit{};
+            sprite.oamIndex = static_cast<uint8_t>(i);
+            sprite.y = oam[0];
+            sprite.tile = oam[1];
+            sprite.attributes = oam[2];
+            sprite.x = oam[3];
+            sprite.row = static_cast<uint8_t>(row);
+            sprite.patternAddress = spritePatternAddress(sprite, row);
+            bus->ppuPeek(sprite.patternAddress, sprite.patternLow, PpuReadContext::Sprite);
+            bus->ppuPeek(sprite.patternAddress + 8, sprite.patternHigh, PpuReadContext::Sprite);
+        }
+        if (scanlineSpriteCount > 8)
+            indexExtraSprites();
+    }
+
+    // Reconstruído também ao restaurar um snapshot, sem consultar o cartucho.
+    void PPU::indexExtraSprites()
+    {
+        extraSpritePixels.fill(0);
+        const auto &sprites = currentBank();
+        for (int i = 8; i < scanlineSpriteCount; ++i)
+        {
+            const auto &sprite = sprites[i];
+            const uint8_t flags = (sprite.attributes & 0x20) | ((sprite.attributes & 3) << 2);
+            for (int col = 0; col < 8 && sprite.x + col < 256; ++col)
+            {
+                auto &pixel = extraSpritePixels[sprite.x + col];
+                if (pixel)
+                    continue;
+                const int bit = (sprite.attributes & 0x40) ? col : 7 - col;
+                const uint8_t color = ((sprite.patternLow >> bit) & 1) | (((sprite.patternHigh >> bit) & 1) << 1);
+                if (color)
+                    pixel = flags | color;
+            }
+        }
+    }
+
+    // Os oito shifters reais avançam mesmo se um sprite anterior cobrir o pixel.
+    uint8_t PPU::shiftSprites(bool earlyPixel)
+    {
+        auto &sprites = currentBank();
+        uint8_t pixel = 0;
+        nextSpriteX = 256;
+        for (int i = 0; i < std::min(scanlineSpriteCount, 8); ++i)
+        {
+            auto &sprite = sprites[i];
+            if (!(sprite.patternLow | sprite.patternHigh))
+                continue;
+            if (sprite.xCounter > spriteXClocks && !earlyPixel)
+            {
+                nextSpriteX = std::min(nextSpriteX, int(sprite.xCounter));
+                continue;
+            }
+            if (!pixel && sprite.oamIndex < 64)
+            {
+                const uint8_t color = (sprite.patternLow >> 7) | ((sprite.patternHigh >> 6) & 2);
+                if (color)
+                {
+                    pixel = (sprite.attributes & 0x20) | ((sprite.attributes & 3) << 2) | color;
+                    if (sprite.oamIndex == 0)
+                        pixel |= SpriteZeroPixel;
+                }
+            }
+            sprite.patternLow <<= 1;
+            sprite.patternHigh <<= 1;
+            if (sprite.patternLow | sprite.patternHigh)
+                nextSpriteX = 0;
+        }
+        return pixel;
+    }
+
+    void PPU::synchronizeSpriteCounters()
+    {
+        for (int i = 0; i < std::min(scanlineSpriteCount, 8); ++i)
+        {
+            auto &counter = currentBank()[i].xCounter;
+            counter = static_cast<uint8_t>(std::max(0, counter - spriteXClocks));
+        }
+        spriteXClocks = nextSpriteX = 0;
     }
 
     void PPU::connectBus(Bus *bus)
@@ -270,10 +484,7 @@ namespace R2NES::Core
                 if (addr < 0x3F00)
                     return dataBuffer;
 
-                uint8_t paletteData = readPalette(addr);
-                if (ppuMask & 0x01)
-                    paletteData &= 0x30;
-                return static_cast<uint8_t>((paletteData & 0x3F) | (ppuIoBusLatch & 0xC0));
+                return static_cast<uint8_t>((readPalette(addr) & colorMask) | (ppuIoBusLatch & 0xC0));
             }
 
             const bool delayedRenderingRead = !pal && isRenderingActive() && addr < 0x3F00;
@@ -284,10 +495,7 @@ namespace R2NES::Core
                 // nametable acessa a memória externa e atualiza o A12 do MMC3.
                 if (bus)
                     bus->ppuAddressUpdated(addr);
-                data = readPalette(addr);
-                if (ppuMask & 0x01)
-                    data &= 0x30;
-                data = static_cast<uint8_t>((data & 0x3F) | (ppuIoBusLatch & 0xC0));
+                data = static_cast<uint8_t>((readPalette(addr) & colorMask) | (ppuIoBusLatch & 0xC0));
                 dataBuffer = ppuFetch(addr & 0x2FFF, PpuReadContext::Cpu);
             }
             else
@@ -346,6 +554,7 @@ namespace R2NES::Core
         case 0x0001: // PPUMASK ($2001)
         {
             ppuMask = data;
+            updateColorMask();
             // Os bits 3 e 4 passam pelo atraso de rendering em PPU::clock().
             break;
         }
@@ -649,6 +858,7 @@ namespace R2NES::Core
             if ((addr & 0x0013) == 0x0010)
                 addr &= 0x000F;
             paletteTable[addr] = data;
+            refreshRenderPalette();
         }
     }
 
@@ -691,7 +901,7 @@ namespace R2NES::Core
                         // Escreve no buffer de pixels na posição correta da imagem 128x128
                         uint32_t pixelX = tileX * 8 + col;
                         uint32_t pixelY = tileY * 8 + row;
-                        pixels[pixelY * 128 + pixelX] = currentPalette[systemPaletteIndex];
+                        pixels[pixelY * 128 + pixelX] = getSystemPalette()[systemPaletteIndex];
                     }
                 }
             }
@@ -819,28 +1029,24 @@ namespace R2NES::Core
 
     void PPU::loadBackgroundShifters()
     {
-        bgShifterPatternLow = (bgShifterPatternLow & 0xFF00) | bgNextTileLsb;
-        bgShifterPatternHigh = (bgShifterPatternHigh & 0xFF00) | bgNextTileMsb;
-        bgShifterAttrLow = (bgShifterAttrLow & 0xFF00) | ((bgNextTileAttr & 0b01) ? 0xFF : 0x00);
-        bgShifterAttrHigh = (bgShifterAttrHigh & 0xFF00) | ((bgNextTileAttr & 0b10) ? 0xFF : 0x00);
+        const uint32_t attributes = (bgNextTileAttr & 3u) * 0x44444444u;
+        const uint32_t tile = patternPlane[bgNextTileLsb] | (patternPlane[bgNextTileMsb] << 1) | attributes;
+        bgShifters = (bgShifters & 0xFFFFFFFF00000000ULL) | tile;
     }
 
     void PPU::updateShifters()
     {
         // O pipeline de fundo avança também com apenas sprites habilitados.
         // A seleção do pixel visível continua controlada pelo bit de fundo.
-        bgShifterPatternLow <<= 1;
         // A entrada serial dos planos de padrão é 0 no baixo e 1 no alto.
-        bgShifterPatternHigh = static_cast<uint16_t>((bgShifterPatternHigh << 1) | 1);
-        bgShifterAttrLow <<= 1;
-        bgShifterAttrHigh <<= 1;
+        bgShifters = (bgShifters << 4) | 2;
     }
 
     void PPU::driveRenderingAddress()
     {
         // O endereço é apresentado antes da leitura do dado. Mantém A12
         // nos dots 260/324, independentemente do pipeline que consome CHR.
-        if (!bus || !isRenderingActive() || (cycle & 1))
+        if (!bus)
             return;
         if (cycle == 0)
         {
@@ -868,7 +1074,7 @@ namespace R2NES::Core
             const unsigned phase = (cycle - 256) & 7;
             if (phase == 4 || phase == 6)
             {
-                const auto &sprite = nextSprites[(cycle - 256) / 8];
+                const auto &sprite = nextBank()[(cycle - 256) / 8];
                 const int height = (ppuCtrl & 0x20) ? 16 : 8;
                 const int row = (sprite.attributes & 0x80) ? height - 1 - sprite.row : sprite.row;
                 if (height == 16)
@@ -887,7 +1093,6 @@ namespace R2NES::Core
 
     void PPU::clock()
     {
-        ppuDataReadCollisionThisDot = false;
         if (pendingPpuDataReadDots && --pendingPpuDataReadDots == 0)
         {
             dataBuffer = lastRenderingFetchValue;
@@ -932,26 +1137,28 @@ namespace R2NES::Core
         // seguem a escrita, inclusive quando o jogo alterna a máscara perto
         // do incremento vertical no dot 256.
         const bool wasRendering = (effectiveRenderMask & 0x18) != 0;
-        for (size_t i = renderMaskDelay.size() - 1; i > 0; --i)
-            renderMaskDelay[i] = renderMaskDelay[i - 1];
-        renderMaskDelay[0] = ppuMask & 0x18;
-        effectiveRenderMask = renderMaskDelay.back();
-        if (!pal && wasRendering && !(effectiveRenderMask & 0x18) &&
+        renderMaskDelay = (renderMaskDelay << 8) | (ppuMask & 0x18);
+        effectiveRenderMask = static_cast<uint8_t>(renderMaskDelay >> 24);
+        const bool renderingEnabled = (effectiveRenderMask & 0x18) != 0;
+        if (wasRendering && !renderingEnabled && !pal &&
             scanline >= 0 && scanline < 240 && cycle >= 1 && cycle <= 64)
         {
             pendingOamCorruptionRow = secondaryOamClearAddress;
         }
-        const bool oam2Selected = scanline == -1 ||
-                                  (scanline >= 0 && scanline < 240 &&
-                                   ((cycle >= 1 && cycle <= 256 && (cycle & 1) == 0) || cycle >= 257));
-        if (!pal && pendingOamCorruptionRow != 0xFF && (effectiveRenderMask & 0x18) && oam2Selected)
+        if (pendingOamCorruptionRow != 0xFF && renderingEnabled && !pal)
         {
-            // A troca de OAM1ADDR para OAM2ADDR pode copiar a linha de oito
-            // bytes selecionada por OAMADDR para a linha da OAM secundária.
-            for (int i = 0; i < 8; ++i)
-                oamMemory[pendingOamCorruptionRow * 8 + i] = oamMemory[(oamAddr & 0xF8) + i];
-            secondaryOam[pendingOamCorruptionRow] = secondaryOam[oamAddr >> 3];
-            pendingOamCorruptionRow = 0xFF;
+            const bool oam2Selected = scanline == -1 ||
+                                      (scanline >= 0 && scanline < 240 &&
+                                       ((cycle >= 1 && cycle <= 256 && (cycle & 1) == 0) || cycle >= 257));
+            if (oam2Selected)
+            {
+                // A troca de OAM1ADDR para OAM2ADDR pode copiar a linha de oito
+                // bytes selecionada por OAMADDR para a linha da OAM secundária.
+                for (int i = 0; i < 8; ++i)
+                    oamMemory[pendingOamCorruptionRow * 8 + i] = oamMemory[(oamAddr & 0xF8) + i];
+                secondaryOam[pendingOamCorruptionRow] = secondaryOam[oamAddr >> 3];
+                pendingOamCorruptionRow = 0xFF;
+            }
         }
         const uint8_t activeMask = effectivePpuMask();
 
@@ -972,17 +1179,17 @@ namespace R2NES::Core
         }
 
         // Lógica de atualização de Scroll baseada em ciclos
-        bool renderingEnabled = (activeMask & 0x18) != 0;
-        driveRenderingAddress();
-        const uint8_t scrollConflictAxesThisDot =
-            pendingScrollConflictScanline == scanline && pendingScrollConflictCycle == cycle
-                ? pendingScrollConflictAxes
-                : 0;
-        // O conflito é de um único dot. Se o acesso não chegou ao clock
-        // correspondente, descarte o marcador para não afetar um dot futuro.
-        pendingScrollConflictAxes = 0;
-        pendingScrollConflictScanline = -2;
-        pendingScrollConflictCycle = -1;
+        const bool renderingScanline = renderingEnabled && scanline >= -1 && scanline < 240;
+        if (renderingScanline && (cycle & 1) == 0)
+            driveRenderingAddress();
+        uint8_t scrollConflictAxesThisDot = 0;
+        if (pendingScrollConflictAxes)
+        {
+            // O conflito vale apenas no dot registrado pelo acesso.
+            if (pendingScrollConflictScanline == scanline && pendingScrollConflictCycle == cycle)
+                scrollConflictAxesThisDot = pendingScrollConflictAxes;
+            pendingScrollConflictAxes = 0;
+        }
 
         // O VBlank começa no dot 1 da scanline 241. A borda do status e o NMI
         // precisam ocorrer no mesmo ponto do ciclo da PPU.
@@ -1006,90 +1213,85 @@ namespace R2NES::Core
         }
 
         const uint16_t vramBeforeHorizontalReload = vramAddr;
-        if (renderingEnabled)
+        if (renderingScanline)
         {
-            if (scanline >= -1 && scanline < 240)
+            if (scanline == -1 && cycle == 1)
             {
-                if (scanline == -1 && cycle == 1)
-                {
-                    bgShifterPatternLow = 0;
-                    bgShifterPatternHigh = 0;
-                    bgShifterAttrLow = 0;
-                    bgShifterAttrHigh = 0;
-                }
+                bgShifters = 0;
+            }
 
-                if ((cycle >= 1 && cycle <= 256) || (cycle >= 321 && cycle <= 336))
+            if ((cycle >= 1 && cycle <= 256) || (cycle >= 321 && cycle <= 336))
+            {
+                switch ((cycle - 1) & 7)
                 {
-                    switch ((cycle - 1) % 8)
-                    {
-                    case 0:
-                        loadBackgroundShifters();
-                        // Os dois primeiros tiles já foram preparados no fim da linha anterior.
-                        if (bus)
-                            bus->ppuBackgroundTile(cycle >= 321 ? scanline + 1 : scanline,
-                                                   cycle >= 321 ? (cycle - 321) / 8 : (cycle - 1) / 8 + 2);
-                        bgNextTileId = ppuFetch(0x2000 | (vramAddr & 0x0FFF), PpuReadContext::BackgroundTile);
-                        break;
-                    case 2:
-                        bgNextTileAttr = ppuFetch(0x23C0 | (vramAddr & 0x0C00) | ((vramAddr >> 4) & 0x38) | ((vramAddr >> 2) & 0x07));
-                        if (vramAddr & 0x0040)
-                            bgNextTileAttr >>= 4;
-                        if (vramAddr & 0x0002)
-                            bgNextTileAttr >>= 2;
-                        bgNextTileAttr &= 0x03;
-                        break;
-                    case 4:
-                        bgNextTileLsb = ppuFetch(((ppuCtrl & 0x10) ? 0x1000 : 0x0000) + ((uint16_t)bgNextTileId << 4) + ((vramAddr >> 12) & 0x07));
-                        break;
-                    case 6:
-                        bgNextTileMsb = ppuFetch(((ppuCtrl & 0x10) ? 0x1000 : 0x0000) + ((uint16_t)bgNextTileId << 4) + ((vramAddr >> 12) & 0x07) + 8);
-                        break;
-                    case 7:
-                        if (!(scrollConflictAxesThisDot & ScrollConflictX))
-                            incrementScrollX();
-                        break;
-                    }
-                }
-
-                if (cycle == 256)
-                {
-                    if (!(scrollConflictAxesThisDot & ScrollConflictY))
-                        incrementScrollY();
-                }
-
-                if (cycle == 257)
-                {
+                case 0:
                     loadBackgroundShifters();
+                    // Os dois primeiros tiles já foram preparados no fim da linha anterior.
+                    if (bus)
+                        bus->ppuBackgroundTile(cycle >= 321 ? scanline + 1 : scanline,
+                                               cycle >= 321 ? (cycle - 321) / 8 : (cycle - 1) / 8 + 2);
+                    bgNextTileId = ppuFetch(0x2000 | (vramAddr & 0x0FFF), PpuReadContext::BackgroundTile);
+                    break;
+                case 2:
+                    bgNextTileAttr = ppuFetch(0x23C0 | (vramAddr & 0x0C00) | ((vramAddr >> 4) & 0x38) | ((vramAddr >> 2) & 0x07));
+                    if (vramAddr & 0x0040)
+                        bgNextTileAttr >>= 4;
+                    if (vramAddr & 0x0002)
+                        bgNextTileAttr >>= 2;
+                    bgNextTileAttr &= 0x03;
+                    break;
+                case 4:
+                    bgNextTileLsb = ppuFetch(((ppuCtrl & 0x10) ? 0x1000 : 0x0000) + ((uint16_t)bgNextTileId << 4) + ((vramAddr >> 12) & 0x07));
+                    break;
+                case 6:
+                    bgNextTileMsb = ppuFetch(((ppuCtrl & 0x10) ? 0x1000 : 0x0000) + ((uint16_t)bgNextTileId << 4) + ((vramAddr >> 12) & 0x07) + 8);
+                    break;
+                case 7:
                     if (!(scrollConflictAxesThisDot & ScrollConflictX))
-                        transferAddressX();
+                        incrementScrollX();
+                    break;
                 }
+            }
 
-                if (cycle == 337 || cycle == 339)
-                {
-                    if (cycle == 337)
-                        loadBackgroundShifters();
-                    bgNextTileId = ppuFetch(0x2000 | (vramAddr & 0x0FFF));
-                }
+            if (cycle == 256)
+            {
+                if (!(scrollConflictAxesThisDot & ScrollConflictY))
+                    incrementScrollY();
+            }
 
-                // O pre-render scanline (-1) prepara o scroll para o próximo frame
-                if (scanline == -1 && cycle >= 280 && cycle <= 304)
-                {
-                    if (!(scrollConflictAxesThisDot & ScrollConflictY))
-                        transferAddressY();
-                }
+            if (cycle == 257)
+            {
+                loadBackgroundShifters();
+                if (!(scrollConflictAxesThisDot & ScrollConflictX))
+                    transferAddressX();
+            }
+
+            if (cycle == 337 || cycle == 339)
+            {
+                if (cycle == 337)
+                    loadBackgroundShifters();
+                bgNextTileId = ppuFetch(0x2000 | (vramAddr & 0x0FFF));
+            }
+
+            // O pre-render scanline (-1) prepara o scroll para o próximo frame
+            if (scanline == -1 && cycle >= 280 && cycle <= 304)
+            {
+                if (!(scrollConflictAxesThisDot & ScrollConflictY))
+                    transferAddressY();
             }
         }
 
         // A avaliação da OAM prepara os sprites da próxima scanline. O hardware
         // limpa a OAM secundária nos dots 1-64 e avalia um byte por vez nos
-        // dots 65-256. A opção Unlimited Sprites mantém o caminho de depuração.
-        if (renderingEnabled && scanline >= -1 && scanline < 240)
+        // dots 65-256, inclusive no modo de sprites ilimitados.
+        if (renderingScanline)
         {
+            auto &nextSprites = nextBank();
             if (cycle == 66)
             {
                 // A identidade do sprite zero é capturada apenas enquanto
                 // rendering está ativo; no pré-render ela é limpa.
-                const uint8_t firstY = unlimitedSprites ? oamMemory[0] : spriteEvaluationLatch;
+                const uint8_t firstY = spriteEvaluationLatch;
                 spriteZeroOnNextScanline = scanline >= 0 && scanline - firstY >= 0 &&
                                            scanline - firstY < ((ppuCtrl & 0x20) ? 16 : 8);
             }
@@ -1099,7 +1301,11 @@ namespace R2NES::Core
                 secondaryOamIncrementFrozen = false;
             if (scanline >= 0 && cycle == 1)
             {
-                nextSprites.fill(SpriteFetchUnit{});
+                // Só as oito unidades físicas participam da avaliação. Limpe a
+                // extensão apenas se o banco foi usado por sprites extras.
+                std::fill_n(nextSprites.begin(), 8, SpriteFetchUnit{});
+                if (nextSprites[8].oamIndex != 0xff)
+                    std::fill(nextSprites.begin() + 8, nextSprites.end(), SpriteFetchUnit{});
                 nextScanlineSpriteCount = 0;
                 spriteEvaluationIndex = 0;
                 spriteEvaluationStartIndex = 0;
@@ -1117,9 +1323,9 @@ namespace R2NES::Core
                 // A avaliação começa no endereço OAMADDR observado neste dot.
                 // Com um endereço desalinhado, o byte apontado é tratado como
                 // Y e os bytes seguintes são agrupados como uma entrada de OAM.
-                spriteEvaluationIndex = unlimitedSprites ? 0 : static_cast<uint8_t>(oamAddr >> 2);
+                spriteEvaluationIndex = static_cast<uint8_t>(oamAddr >> 2);
                 spriteEvaluationStartIndex = spriteEvaluationIndex;
-                spriteEvaluationByteIndex = unlimitedSprites ? 0 : static_cast<uint8_t>(oamAddr & 0x03);
+                spriteEvaluationByteIndex = static_cast<uint8_t>(oamAddr & 0x03);
                 spriteEvaluationBytesCopied = 0;
             }
 
@@ -1137,46 +1343,7 @@ namespace R2NES::Core
                 const int targetScanline = scanline + 1;
                 const int spriteHeight = (ppuCtrl & 0x20) ? 16 : 8;
 
-                if (unlimitedSprites)
-                {
-                    if (((cycle - 65) % 3) == 0 && spriteEvaluationIndex < 64)
-                    {
-                        const uint8_t index = spriteEvaluationIndex++;
-                        const uint8_t spriteY = oamMemory[index * 4];
-                        const int row = targetScanline - (static_cast<int>(spriteY) + 1);
-
-                        // A loaded state or changing Unlimited Sprites mid-line
-                        // can leave the count and evaluation index inconsistent.
-                        if (row >= 0 && row < spriteHeight &&
-                            nextScanlineSpriteCount >= 0 &&
-                            nextScanlineSpriteCount < static_cast<int>(nextSprites.size()))
-                        {
-                            SpriteFetchUnit &sprite = nextSprites[nextScanlineSpriteCount++];
-                            // Unlimited Sprites amplia a renderização, mas o jogo
-                            // ainda precisa observar overflow ao encontrar o nono
-                            // sprite (Bee 52 espera por esse bit em $2002).
-                            if (nextScanlineSpriteCount > 8)
-                                spriteOverflowPending = true;
-
-                            sprite.oamIndex = index;
-                            sprite.y = spriteY;
-                            sprite.tile = oamMemory[index * 4 + 1];
-                            sprite.attributes = oamMemory[index * 4 + 2];
-                            sprite.x = oamMemory[index * 4 + 3];
-                            sprite.row = static_cast<uint8_t>(row);
-
-                            if (nextScanlineSpriteCount <= 8)
-                            {
-                                const size_t secondaryIndex = (nextScanlineSpriteCount - 1) * 4;
-                                secondaryOam[secondaryIndex] = sprite.y;
-                                secondaryOam[secondaryIndex + 1] = sprite.tile;
-                                secondaryOam[secondaryIndex + 2] = sprite.attributes;
-                                secondaryOam[secondaryIndex + 3] = sprite.x;
-                            }
-                        }
-                    }
-                }
-                else if ((cycle & 1) != 0)
+                if ((cycle & 1) != 0)
                 {
                     // Odd dots read primary OAM at OAM[n][m].
                     if (spriteEvaluationIndex < 64 || spriteEvaluationComplete)
@@ -1349,27 +1516,24 @@ namespace R2NES::Core
                 if (phase < 4)
                 {
                     oamDataBusLatch = secondaryOam[secondaryOamAddress & 0x1F];
-                    if (!unlimitedSprites)
+                    // A busca consome a OAM secundária no endereço real,
+                    // inclusive quando este ficou parado ou desalinhado.
+                    SpriteFetchUnit &sprite = nextSprites[slot];
+                    switch (phase)
                     {
-                        // A busca consome a OAM secundária no endereço real,
-                        // inclusive quando este ficou parado ou desalinhado.
-                        SpriteFetchUnit &sprite = nextSprites[slot];
-                        switch (phase)
-                        {
-                        case 0:
-                            sprite.y = oamDataBusLatch;
-                            sprite.row = static_cast<uint8_t>(scanline - sprite.y);
-                            break;
-                        case 1:
-                            sprite.tile = oamDataBusLatch;
-                            break;
-                        case 2:
-                            sprite.attributes = oamDataBusLatch;
-                            break;
-                        case 3:
-                            sprite.x = oamDataBusLatch;
-                            break;
-                        }
+                    case 0:
+                        sprite.y = oamDataBusLatch;
+                        sprite.row = static_cast<uint8_t>(scanline - sprite.y);
+                        break;
+                    case 1:
+                        sprite.tile = oamDataBusLatch;
+                        break;
+                    case 2:
+                        sprite.attributes = oamDataBusLatch;
+                        break;
+                    case 3:
+                        sprite.x = oamDataBusLatch;
+                        break;
                     }
                     if (!secondaryOamIncrementFrozen)
                     {
@@ -1386,7 +1550,7 @@ namespace R2NES::Core
                 else if (phase == 4)
                 {
                     SpriteFetchUnit &sprite = nextSprites[slot];
-                    if (!pal && scanline == -1 && !unlimitedSprites)
+                    if (!pal && scanline == -1)
                     {
                         // Na ausência de avaliação, a busca usa a OAM2
                         // preservada e o latch anterior de sprite zero.
@@ -1395,7 +1559,7 @@ namespace R2NES::Core
                     }
                     // Uma busca após várias linhas em branco pode reutilizar
                     // a identidade que permaneceu na unidade de sprite.
-                    if (!unlimitedSprites && secondaryOamIncrementFrozen &&
+                    if (secondaryOamIncrementFrozen &&
                         sprite.oamIndex < 64 && nextScanlineSpriteCount <= slot)
                         nextScanlineSpriteCount = slot + 1;
                     const int spriteHeight = (ppuCtrl & 0x20) ? 16 : 8;
@@ -1405,19 +1569,7 @@ namespace R2NES::Core
                     // No pré-render NTSC, o comparador vê 261 & 255 = 5.
                     const int evalRow = scanline >= 0 ? scanline - sprite.y : !pal ? 5 - sprite.y
                                                                                    : sprite.row;
-                    const int row = evalRow & (spriteHeight - 1);
-                    const int patternRow = (sprite.attributes & 0x80) ? spriteHeight - 1 - row : row;
-                    if (spriteHeight == 16)
-                    {
-                        const uint16_t table = (sprite.tile & 0x01) ? 0x1000 : 0x0000;
-                        const uint8_t tile = static_cast<uint8_t>((sprite.tile & 0xFE) + (patternRow >> 3));
-                        sprite.patternAddress = table + (static_cast<uint16_t>(tile) << 4) + (patternRow & 0x07);
-                    }
-                    else
-                    {
-                        const uint16_t table = (ppuCtrl & 0x08) ? 0x1000 : 0x0000;
-                        sprite.patternAddress = table + (static_cast<uint16_t>(sprite.tile) << 4) + patternRow;
-                    }
+                    sprite.patternAddress = spritePatternAddress(sprite, evalRow);
                     sprite.patternLow = ppuFetchSprite(sprite.patternAddress);
                     if (!pal && scanline == -1 && (evalRow < 0 || evalRow >= spriteHeight))
                         sprite.patternLow = 0;
@@ -1447,7 +1599,7 @@ namespace R2NES::Core
         // imediatamente quando a renderização voltar a ser habilitada.
         if (scanline >= -1 && scanline < 240 && cycle == 339 && !renderingEnabled)
         {
-            for (auto &sprite : nextSprites)
+            for (auto &sprite : nextBank())
                 sprite.xCounter = 0;
         }
 
@@ -1457,11 +1609,13 @@ namespace R2NES::Core
             // disponíveis quando a renderização for reativada.
             if (spriteFetchOccurred)
             {
-                std::swap(currentSprites, nextSprites);
-                scanlineSpriteCount = nextScanlineSpriteCount;
-                if (unlimitedSprites)
-                    indexSprites();
+                activeSpriteBank ^= 1;
+                scanlineSpriteCount = std::min(nextScanlineSpriteCount, 8);
+                if (unlimitedSprites && scanlineSpriteCount == 8)
+                    prepareExtraSprites();
             }
+            else if (scanlineSpriteCount > 8)
+                scanlineSpriteCount = 8;
             spriteFetchOccurred = false;
             nextScanlineSpriteCount = 0;
 
@@ -1472,172 +1626,61 @@ namespace R2NES::Core
         // Só processamos renderização nos ciclos visíveis (1-256) e scanlines visíveis (0-239)
         if (scanline >= 0 && scanline < 240 && cycle >= 1 && cycle <= 256)
         {
-            // Cada unidade de sprite mantém um contador X e dois shifters de
-            // padrão. A amostra do dot é obtida antes de avançar os shifters.
-            int firstOpaque = 8;
-            uint8_t hardwarePixel = 0;
-            const bool earlyPixel = scanline == 0 && cycle == 1 && oddFrameFirstPixel && renderingEnabled;
-            for (int i = 0; i < std::min(scanlineSpriteCount, 8); ++i)
+            uint8_t pixel = 0;
+            if (scanlineSpriteCount)
             {
-                SpriteFetchUnit &sprite = currentSprites[i];
-                // Ao omitir o último dot do pré-render, x=0 precede a contagem X.
-                if (sprite.xCounter && !earlyPixel)
-                {
-                    --sprite.xCounter;
-                    continue;
-                }
-                if (!renderingEnabled)
-                    continue;
-                // Mesmo depois de encontrar o primeiro sprite opaco, todos avançam.
-                if (!unlimitedSprites && !hardwarePixel && sprite.oamIndex < 64)
-                {
-                    hardwarePixel = (sprite.patternLow >> 7) | ((sprite.patternHigh >> 6) & 2);
-                    if (hardwarePixel)
-                        firstOpaque = i;
-                }
-                sprite.patternLow <<= 1;
-                sprite.patternHigh <<= 1;
+                // O primeiro pixel de um quadro ímpar pode preceder a contagem X.
+                const bool earlyPixel = scanline == 0 && cycle == 1 && oddFrameFirstPixel && renderingEnabled;
+                if (renderingEnabled && (spriteXClocks >= nextSpriteX || earlyPixel))
+                    pixel = shiftSprites(earlyPixel);
+                if (scanlineSpriteCount > 8 && unlimitedSprites && !pixel)
+                    pixel = extraSpritePixels[cycle - 1];
+                // O contador X continua durante forced blanking, mas os padrões param.
+                if (!earlyPixel)
+                    ++spriteXClocks;
+                if (cycle == 256)
+                    synchronizeSpriteCounters();
             }
 
-            uint8_t bgPixelColor = 0;
-            uint8_t bgPaletteIndex = 0;
-
-            // Renderiza background se habilitado (PPUMASK bit 3)
-            // Nos primeiros 8 pixels (ciclos 1-8), verifica bit 1 (show background in leftmost 8 pixels)
-            bool bgShouldRender = (activeMask & 0x08) != 0;
-            if (cycle <= 8 && !(activeMask & 0x02))
-                bgShouldRender = false;
-
-            if (bgShouldRender)
-            {
-                uint16_t bitMux = 0x8000 >> fineX;
-
-                uint8_t p0_pixel = (bgShifterPatternLow & bitMux) > 0;
-                uint8_t p1_pixel = (bgShifterPatternHigh & bitMux) > 0;
-                bgPixelColor = (p1_pixel << 1) | p0_pixel;
-
-                uint8_t bg_pal0 = (bgShifterAttrLow & bitMux) > 0;
-                uint8_t bg_pal1 = (bgShifterAttrHigh & bitMux) > 0;
-                bgPaletteIndex = (bg_pal1 << 1) | bg_pal0;
-            }
+            const bool bgShouldRender = (activeMask & 0x08) && (cycle > 8 || (activeMask & 0x02));
+            const uint8_t bgSample = bgShouldRender ? (bgShifters >> (4 * (15 - fineX))) & 15 : 0;
+            const uint8_t bgPixelColor = bgSample & 3;
 
             const auto offset = scanline * 256 + cycle - 1;
-            const auto bgEntry = tilesEnabled && bgPixelColor ? bgPaletteIndex * 4 + bgPixelColor : 0;
-            const uint32_t background = paletteTable[bgEntry] & 63;
+            uint32_t background = renderPalette[tilesEnabled ? bgSample : 0];
+            // Em forced blank, v pode apontar diretamente para uma cor da paleta.
+            if (!renderingEnabled && (vramAddr & 0x3f00) == 0x3f00)
+                background = readPalette(vramAddr) & colorMask;
             uint32_t spriteSample = 0;
 
-            // --- Renderização de Sprites (Otimizada para este ciclo) ---
-            bool spriteShouldRender = (activeMask & 0x10) != 0;
-            // Nos primeiros 8 pixels (ciclos 1-8), verifica bit 2 (show sprites in leftmost 8 pixels)
-            if (cycle <= 8 && !(activeMask & 0x04))
-                spriteShouldRender = false;
-
-            if (spriteShouldRender)
+            if (pixel && (activeMask & 0x10) && (cycle > 8 || (activeMask & 0x04)))
             {
-                const int spriteCount = std::clamp(scanlineSpriteCount, 0,
-                                                   unlimitedSprites ? static_cast<int>(currentSprites.size()) : 8);
-                const int first = unlimitedSprites ? firstSpriteAtX[cycle - 1] : firstOpaque;
-                for (int j = first; j < spriteCount; ++j)
+                // Só o pipeline de hardware pode gerar o hit, exceto no último pixel.
+                if ((pixel & SpriteZeroPixel) && bgPixelColor && cycle < 256 && !(ppuStatus & 0x40))
+                    sprite0HitPending = true;
+
+                if (spritesEnabled)
                 {
-                    const SpriteFetchUnit &sprite = currentSprites[j];
-                    const uint8_t i = sprite.oamIndex;
-                    if (i >= 64)
-                        continue;
-
-                    const uint8_t spriteY = sprite.y;
-                    const uint8_t spriteX = sprite.x;
-
-                    uint8_t spritePixelColor = 0;
-                    const uint8_t spriteAttrib = sprite.attributes;
-
-                    if (!unlimitedSprites)
-                    {
-                        spritePixelColor = hardwarePixel;
-                    }
-                    else
-                    {
-                        const int diffY = scanline - (static_cast<int>(spriteY) + 1);
-                        const int spriteHeight = (ppuCtrl & 0x20) ? 16 : 8;
-                        const int diffX = (cycle - 1) - spriteX;
-
-                        // O modo ilimitado é uma opção de depuração e preserva
-                        // a composição expandida usada antes dos shifters reais.
-                        if (diffX < 0 || diffX >= 8)
-                            continue;
-
-                        const uint8_t col = (spriteAttrib & 0x40) ? diffX : (7 - diffX);
-                        uint8_t spLsb = sprite.patternLow;
-                        uint8_t spMsb = sprite.patternHigh;
-                        const int patternRow = (spriteAttrib & 0x80) ? spriteHeight - 1 - diffY : diffY;
-                        uint16_t patternAddress;
-                        if (spriteHeight == 16)
-                        {
-                            const uint16_t table = (sprite.tile & 0x01) ? 0x1000 : 0x0000;
-                            const uint8_t tile = static_cast<uint8_t>((sprite.tile & 0xFE) + (patternRow >> 3));
-                            patternAddress = table + (static_cast<uint16_t>(tile) << 4) + (patternRow & 0x07);
-                        }
-                        else
-                        {
-                            const uint16_t table = (ppuCtrl & 0x08) ? 0x1000 : 0x0000;
-                            patternAddress = table + (static_cast<uint16_t>(sprite.tile) << 4) + patternRow;
-                        }
-                        spLsb = ppuReadSprite(patternAddress);
-                        spMsb = ppuReadSprite(patternAddress + 8);
-                        spritePixelColor = static_cast<uint8_t>(((spLsb >> col) & 0x01) |
-                                                                (((spMsb >> col) & 0x01) << 1));
-                    }
-
-                    if (spritePixelColor == 0)
-                        continue;
-
-                    const bool bgHasPixel = (bgPixelColor != 0);
-                    bool cycleInValidRange = ((cycle - 1) >= 0 && (cycle - 1) <= 254);
-                    const bool bothLayersEnabled = (activeMask & 0x18) == 0x18;
-
-                    if ((cycle - 1) < 8 && (!(activeMask & 0x02) || !(activeMask & 0x04)))
-                        cycleInValidRange = false;
-
-                    if (i == 0 && bgHasPixel && bothLayersEnabled &&
-                        (ppuStatus & 0x40) == 0 && !sprite0HitPending && cycleInValidRange)
-                    {
-                        sprite0HitPending = true;
-                    }
-
-                    if (spritesEnabled)
-                    {
-                        const auto entry = 16 + (spriteAttrib & 3) * 4 + spritePixelColor;
-                        spriteSample = VideoDot::SpriteVisible | ((paletteTable[entry] & 63u) << 8);
-                        if (spriteAttrib & 0x20)
-                            spriteSample |= VideoDot::BehindBackground;
-                    }
-
-                    break;
+                    spriteSample = VideoDot::SpriteVisible | (renderPalette[16 + (pixel & 15)] << 8);
+                    if (pixel & 0x20)
+                        spriteSample |= VideoDot::BehindBackground;
                 }
             }
 
-            if (raster.empty())
+            const unsigned bank = paletteBank + emphasisBank;
+            const auto visibleColor = [&]
             {
                 const bool spriteWins = spriteSample && (!bgPixelColor || !(spriteSample & VideoDot::BehindBackground));
-                frameBuffer[offset] = currentPalette[spriteWins ? (spriteSample >> 8) & 63 : background];
-            }
+                return spriteWins ? (spriteSample >> 8) & 63 : background;
+            };
+            if (raster.empty())
+                frameBuffer[offset] = VideoDot::colors[bank * 64 + visibleColor()];
             else
-            {
-                raster[offset] = paletteBank | background | spriteSample |
+                raster[offset] = (bank << 16) | background | spriteSample |
                                  (bgPixelColor ? VideoDot::BackgroundOpaque : 0u);
-            }
 
-            // ZAPPER
-            // Verifica uma área de 5x5 em volta da mira para facilitar o acerto (emula a lente da pistola)
-            if ((cycle - 1) >= zapperX - 2 && (cycle - 1) <= zapperX + 2 &&
-                scanline >= zapperY - 2 && scanline <= zapperY + 2)
-            {
-                // A pistola precisa da luz neste ciclo, sem aguardar a GPU.
-                const uint32_t finalPixelColor = raster.empty() ? frameBuffer[offset] : VideoDot::resolve(raster[offset]);
-                // Se o brilho for alto (ex: branco do flash do pato), detecta luz.
-                // No seu palette, branco é 0xFFFCFCFC. Vamos checar se o canal R é alto.
-                if (((finalPixelColor >> 16) & 0xFF) > 0xEE)
-                    zapperLightDetected = true;
-            }
+            if (cycle == zapperNextDot)
+                sampleZapper(visibleColor());
         }
 
         if (renderingEnabled)
@@ -1648,19 +1691,21 @@ namespace R2NES::Core
             }
         }
 
+        ppuDataReadCollisionThisDot = false;
+
         // Em quadros ímpares com rendering ativo, o hardware pula o dot 340
         // do pré-render: depois de processar o dot 339, vai direto ao próximo
         // quadro (scanline 0, dot 0).
         if (!pal && scanline == -1 && cycle == 339 && renderingEnabled && (frameCounter % 2 != 0))
         {
-            ppuDataReadCollisionThisDot = false;
             oddFrameFirstPixel = true;
             cycle = 0;
             scanline = 0;
+            if (zapperX >= 0)
+                prepareZapperLine(340);
             return;
         }
 
-        ppuDataReadCollisionThisDot = false;
         cycle++;
         if (cycle >= 341)
         {
@@ -1672,9 +1717,10 @@ namespace R2NES::Core
             if (scanline >= (pal ? 311 : 261))
             {
                 scanline = -1;
-                zapperLightDetected = false;
                 frameCounter++;
             }
+            if (zapperX >= 0)
+                prepareZapperLine(341);
         }
     }
 
@@ -1685,7 +1731,8 @@ namespace R2NES::Core
 
         ppuCtrl = 0x00;
         ppuMask = 0x00;
-        renderMaskDelay.fill(0x00);
+        updateColorMask();
+        renderMaskDelay = 0;
         effectiveRenderMask = 0x00;
         ppuStatus = 0x00; // O ideal é resetar para algum estado, mas bit 7 costuma manter
         suppressVblank = false;
@@ -1712,6 +1759,7 @@ namespace R2NES::Core
         spriteOverflowPending = false;
         scanline = -1;
         cycle = 0;
+        spriteXClocks = nextSpriteX = 0;
         scanlineSpriteCount = 0;
         nextScanlineSpriteCount = 0;
         spriteFetchOccurred = false;
@@ -1727,22 +1775,21 @@ namespace R2NES::Core
         secondaryOamClearAddress = 0;
         pendingOamCorruptionRow = 0xFF;
         spriteEvaluationComplete = false;
-        currentSprites.fill(SpriteFetchUnit{});
-        nextSprites.fill(SpriteFetchUnit{});
+        activeSpriteBank = 0;
+        currentBank().fill(SpriteFetchUnit{});
+        nextBank().fill(SpriteFetchUnit{});
         secondaryOam.fill(0xFF);
         frameCounter = 0;
         frameComplete = false;
         nmi = false;
-        zapperLightDetected = false;
+        zapperX = zapperY = -1;
+        prepareZapperLine(0);
 
         bgNextTileId = 0x00;
         bgNextTileAttr = 0x00;
         bgNextTileLsb = 0x00;
         bgNextTileMsb = 0x00;
-        bgShifterPatternLow = 0x0000;
-        bgShifterPatternHigh = 0x0000;
-        bgShifterAttrLow = 0x0000;
-        bgShifterAttrHigh = 0x0000;
+        bgShifters = 0;
 
         // Limpa o buffer de imagem para preto ao resetar/descarregar
         std::fill(oamMemory.begin(), oamMemory.end(), 0xFF); // Move sprites para fora da tela
@@ -1753,17 +1800,22 @@ namespace R2NES::Core
     void PPU::saveState(std::ostream &os)
     {
         synchronizePpuIoBusDecay();
+        synchronizeSpriteCounters();
         vram.saveState(os);
         os.write(reinterpret_cast<const char *>(&ppuCtrl), sizeof(ppuCtrl));
         os.write(reinterpret_cast<const char *>(&ppuMask), sizeof(ppuMask));
-        os.write(reinterpret_cast<const char *>(renderMaskDelay.data()), renderMaskDelay.size());
+        // Mantém a ordem original da fila no snapshot, do mais novo ao mais antigo.
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            os.put(static_cast<char>(renderMaskDelay >> shift));
         os.write(reinterpret_cast<const char *>(&effectiveRenderMask), sizeof(effectiveRenderMask));
-        // Os bits baixos de PPUSTATUS armazenam estados internos pendentes,
-        // sem alterar o layout do snapshot.
+        // O último bit livre sinaliza uma extensão opcional no fim da PPU.
+        // Estados antigos e snapshots sem exposição mantêm o layout original.
+        const bool saveZapper = (zapperCharge || cycle < zapperLightUntil) && zapperConnected();
         const uint8_t savedStatus = static_cast<uint8_t>((ppuStatus & 0xE0) | (suppressVblank ? 1 : 0) |
                                                          (spriteFetchOccurred ? 2 : 0) |
                                                          (spriteOverflowPending ? 4 : 0) |
-                                                         (secondaryOamIncrementFrozen ? 8 : 0));
+                                                         (secondaryOamIncrementFrozen ? 8 : 0) |
+                                                         (saveZapper ? ZapperStateFlag : 0));
         os.write(reinterpret_cast<const char *>(&savedStatus), sizeof(savedStatus));
         os.write(reinterpret_cast<const char *>(&oamAddr), sizeof(oamAddr));
         os.write(reinterpret_cast<const char *>(&oamDataBusLatch), sizeof(oamDataBusLatch));
@@ -1786,10 +1838,14 @@ namespace R2NES::Core
         os.write(reinterpret_cast<const char *>(&bgNextTileAttr), sizeof(bgNextTileAttr));
         os.write(reinterpret_cast<const char *>(&bgNextTileLsb), sizeof(bgNextTileLsb));
         os.write(reinterpret_cast<const char *>(&bgNextTileMsb), sizeof(bgNextTileMsb));
-        os.write(reinterpret_cast<const char *>(&bgShifterPatternLow), sizeof(bgShifterPatternLow));
-        os.write(reinterpret_cast<const char *>(&bgShifterPatternHigh), sizeof(bgShifterPatternHigh));
-        os.write(reinterpret_cast<const char *>(&bgShifterAttrLow), sizeof(bgShifterAttrLow));
-        os.write(reinterpret_cast<const char *>(&bgShifterAttrHigh), sizeof(bgShifterAttrHigh));
+        // Preserva o formato original dos quatro planos de 16 bits no snapshot.
+        for (unsigned plane = 0; plane < 4; ++plane)
+        {
+            uint16_t bits = 0;
+            for (unsigned i = 0; i < 16; ++i)
+                bits |= ((bgShifters >> (4 * i + plane)) & 1u) << i;
+            os.write(reinterpret_cast<const char *>(&bits), sizeof(bits));
+        }
 
         os.write(reinterpret_cast<const char *>(&sprite0HitPending), sizeof(sprite0HitPending));
         os.write(reinterpret_cast<const char *>(&scanlineSpriteCount), sizeof(scanlineSpriteCount));
@@ -1802,8 +1858,9 @@ namespace R2NES::Core
         os.write(reinterpret_cast<const char *>(&secondaryOamAddress), sizeof(secondaryOamAddress));
         os.write(reinterpret_cast<const char *>(&spriteEvaluationComplete), sizeof(spriteEvaluationComplete));
         os.write(reinterpret_cast<const char *>(secondaryOam.data()), secondaryOam.size());
-        os.write(reinterpret_cast<const char *>(currentSprites.data()), sizeof(currentSprites));
-        os.write(reinterpret_cast<const char *>(nextSprites.data()), sizeof(nextSprites));
+        // O snapshot mantém a ordem lógica das linhas, independente do banco ativo.
+        os.write(reinterpret_cast<const char *>(currentBank().data()), sizeof(SpriteBank));
+        os.write(reinterpret_cast<const char *>(nextBank().data()), sizeof(SpriteBank));
         os.write(reinterpret_cast<const char *>(oamMemory.data()), oamMemory.size());
         os.write(reinterpret_cast<const char *>(paletteTable.data()), paletteTable.size());
         os.write(reinterpret_cast<const char *>(getFrameBuffer()), frameBuffer.size() * sizeof(frameBuffer[0]));
@@ -1817,6 +1874,14 @@ namespace R2NES::Core
         os.write(reinterpret_cast<const char *>(&oddFrameFirstPixel), sizeof(oddFrameFirstPixel));
         os.write(reinterpret_cast<const char *>(&pendingPpuDataReadDots), sizeof(pendingPpuDataReadDots));
         os.write(reinterpret_cast<const char *>(&lastRenderingFetchValue), sizeof(lastRenderingFetchValue));
+        if (saveZapper)
+        {
+            const uint16_t remaining = std::max(0, zapperLightUntil - cycle);
+            os.put(zapperX);
+            os.put(zapperY);
+            os.write(reinterpret_cast<const char *>(&remaining), sizeof(remaining));
+            os.write(reinterpret_cast<const char *>(&zapperCharge), sizeof(zapperCharge));
+        }
     }
 
     void PPU::loadState(std::istream &is)
@@ -1825,10 +1890,13 @@ namespace R2NES::Core
         pendingScrollConflictAxes = 0;
         pendingScrollConflictScanline = -2;
         pendingScrollConflictCycle = -1;
+        spriteXClocks = nextSpriteX = 0;
         vram.loadState(is);
         is.read(reinterpret_cast<char *>(&ppuCtrl), sizeof(ppuCtrl));
         is.read(reinterpret_cast<char *>(&ppuMask), sizeof(ppuMask));
-        is.read(reinterpret_cast<char *>(renderMaskDelay.data()), renderMaskDelay.size());
+        renderMaskDelay = 0;
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            renderMaskDelay |= static_cast<uint32_t>(static_cast<uint8_t>(is.get())) << shift;
         is.read(reinterpret_cast<char *>(&effectiveRenderMask), sizeof(effectiveRenderMask));
         is.read(reinterpret_cast<char *>(&ppuStatus), sizeof(ppuStatus));
         const uint8_t savedStatusLow = ppuStatus & 0x1F;
@@ -1860,10 +1928,14 @@ namespace R2NES::Core
         is.read(reinterpret_cast<char *>(&bgNextTileAttr), sizeof(bgNextTileAttr));
         is.read(reinterpret_cast<char *>(&bgNextTileLsb), sizeof(bgNextTileLsb));
         is.read(reinterpret_cast<char *>(&bgNextTileMsb), sizeof(bgNextTileMsb));
-        is.read(reinterpret_cast<char *>(&bgShifterPatternLow), sizeof(bgShifterPatternLow));
-        is.read(reinterpret_cast<char *>(&bgShifterPatternHigh), sizeof(bgShifterPatternHigh));
-        is.read(reinterpret_cast<char *>(&bgShifterAttrLow), sizeof(bgShifterAttrLow));
-        is.read(reinterpret_cast<char *>(&bgShifterAttrHigh), sizeof(bgShifterAttrHigh));
+        bgShifters = 0;
+        for (unsigned plane = 0; plane < 4; ++plane)
+        {
+            uint16_t bits = 0;
+            is.read(reinterpret_cast<char *>(&bits), sizeof(bits));
+            const uint64_t high = patternPlane[bits >> 8];
+            bgShifters |= ((high << 32) | patternPlane[bits & 255]) << plane;
+        }
 
         readStateBool(is, sprite0HitPending);
         is.read(reinterpret_cast<char *>(&scanlineSpriteCount), sizeof(scanlineSpriteCount));
@@ -1876,10 +1948,12 @@ namespace R2NES::Core
         is.read(reinterpret_cast<char *>(&secondaryOamAddress), sizeof(secondaryOamAddress));
         readStateBool(is, spriteEvaluationComplete);
         is.read(reinterpret_cast<char *>(secondaryOam.data()), secondaryOam.size());
-        is.read(reinterpret_cast<char *>(currentSprites.data()), sizeof(currentSprites));
-        is.read(reinterpret_cast<char *>(nextSprites.data()), sizeof(nextSprites));
+        activeSpriteBank = 0;
+        is.read(reinterpret_cast<char *>(currentBank().data()), sizeof(SpriteBank));
+        is.read(reinterpret_cast<char *>(nextBank().data()), sizeof(SpriteBank));
         is.read(reinterpret_cast<char *>(oamMemory.data()), oamMemory.size());
         is.read(reinterpret_cast<char *>(paletteTable.data()), paletteTable.size());
+        updateColorMask();
         is.read(reinterpret_cast<char *>(frameBuffer.data()), frameBuffer.size() * sizeof(frameBuffer[0]));
         if (!raster.empty())
             std::copy(frameBuffer.begin(), frameBuffer.end(), raster.begin());
@@ -1893,7 +1967,7 @@ namespace R2NES::Core
         readStateBool(is, oddFrameFirstPixel);
         is.read(reinterpret_cast<char *>(&pendingPpuDataReadDots), sizeof(pendingPpuDataReadDots));
         is.read(reinterpret_cast<char *>(&lastRenderingFetchValue), sizeof(lastRenderingFetchValue));
-        if (is && ((savedStatusLow & 0x10) != 0 || (suppressVblank && (scanline != 241 || cycle != 1)) ||
+        if (is && ((suppressVblank && (scanline != 241 || cycle != 1)) ||
                    (pendingMapperRead != 0xFFFF && pendingMapperRead >= 0x3000) || pendingAddressTransferDots > 4 ||
                    pendingPpuDataReadDots > 6 ||
                    scanline < -1 || scanline > (pal ? 310 : 260) || cycle < 0 || cycle > 340 ||
@@ -1905,7 +1979,24 @@ namespace R2NES::Core
                    secondaryOamAddress > secondaryOam.size() || secondaryOamClearAddress > 31 ||
                    (pendingOamCorruptionRow != 0xFF && pendingOamCorruptionRow > 31)))
             is.setstate(std::ios::failbit);
-        if (is && unlimitedSprites)
-            indexSprites();
+        zapperLightUntil = 0;
+        prepareZapperLine(0);
+        if (is && (savedStatusLow & ZapperStateFlag))
+        {
+            const int x = is.get(), y = is.get();
+            uint16_t remaining = 0, charge = 0;
+            is.read(reinterpret_cast<char *>(&remaining), sizeof(remaining));
+            is.read(reinterpret_cast<char *>(&charge), sizeof(charge));
+            if (!is || y >= 240 || remaining > ZapperMaxDots || charge > 5 * 255)
+                is.setstate(std::ios::failbit);
+            else if (zapperConnected())
+            {
+                setZapperPos(x, y);
+                zapperLightUntil = cycle + remaining;
+                zapperCharge = charge;
+            }
+        }
+        if (is && scanlineSpriteCount > 8)
+            indexExtraSprites();
     }
 }

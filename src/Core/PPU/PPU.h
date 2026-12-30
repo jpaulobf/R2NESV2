@@ -34,26 +34,24 @@ namespace R2NES::Core
         uint8_t ppuReadSprite(uint16_t addr) const;
         void ppuWrite(uint16_t addr, uint8_t data);
 
-        void setPAL(bool enabled) { pal = enabled; }
+        void setPAL(bool enabled)
+        {
+            pal = enabled;
+            updateColorMask();
+        }
         void clock();
         void reset();
         void connectBus(Bus *bus);
         bool isFrameComplete() const { return frameComplete; }
 
         // Zapper Interface
-        void setZapperPos(int x, int y)
-        {
-            zapperX = x;
-            zapperY = y;
-        }
-        bool getZapperLightSense() const { return zapperLightDetected; }
+        void setZapperPos(int x, int y);
+        bool getZapperLightSense() const;
 
         void clearFrameComplete() { frameComplete = false; }
         void setUnlimitedSprites(bool enabled)
         {
             unlimitedSprites = enabled;
-            if (enabled)
-                indexSprites();
         }
 
         void setTilesEnabled(bool enabled) { tilesEnabled = enabled; }
@@ -90,6 +88,8 @@ namespace R2NES::Core
         // 0x3F00-0x3F0F: Paletas de fundo
         // 0x3F10-0x3F1F: Paletas de sprites
         std::array<uint8_t, 32> paletteTable;
+        std::array<uint8_t, 32> renderPalette{};
+        void refreshRenderPalette();
 
         // Memória OAM (Object Attribute Memory) - 64 sprites * 4 bytes
         std::array<uint8_t, 256> oamMemory;
@@ -98,19 +98,26 @@ namespace R2NES::Core
         mutable std::array<uint32_t, 256 * 240> frameBuffer;
         std::vector<uint32_t> raster;
 
-        // Zapper State
+        // A lente cobre até cinco dots na linha atual. O prazo é relativo ao dot 0.
         int zapperX = -1, zapperY = -1;
-        bool zapperLightDetected = false;
+        int zapperNextDot = 0, zapperLastDot = 0;
+        int zapperLightUntil = 0;
+        uint16_t zapperCharge = 0;
+        bool zapperConnected() const;
+        void prepareZapperLine(int elapsedDots);
+        void sampleZapper(unsigned color);
 
-        // Paleta de cores do NES (64 cores ARGB)
-        static const uint32_t *currentPalette;
+        // Derivados de PPUMASK e da região, sem modificar a RAM de paleta.
+        uint8_t colorMask = 0x3f;
+        unsigned emphasisBank = 0;
+        void updateColorMask();
 
         // Registradores e buffers internos
         uint8_t ppuCtrl = 0x00; // PPUCTRL ($2000)
         uint8_t ppuMask = 0x00; // PPUMASK ($2001) - Controla renderização
         // Os bits de habilitação do background e dos sprites chegam ao circuito
         // de rendering alguns dots depois da escrita em PPUMASK.
-        std::array<uint8_t, 4> renderMaskDelay{};
+        uint32_t renderMaskDelay = 0; // Um byte por dot, mais recente no byte baixo.
         uint8_t effectiveRenderMask = 0x00;
         uint8_t oamAddr = 0x00;
         uint8_t oamDataBusLatch = 0xFF;
@@ -167,18 +174,33 @@ namespace R2NES::Core
             uint8_t x = 0xFF;
             uint8_t xCounter = 0;
             uint8_t row = 0x00;
+            uint8_t reserved = 0; // Preenchimento gravado no save state antes de patternAddress.
             uint16_t patternAddress = 0x0000;
             uint8_t patternLow = 0x00;
             uint8_t patternHigh = 0x00;
         };
 
+        static_assert(sizeof(SpriteFetchUnit) == 12, "Preserve the sprite save state layout");
+
         // Sprite evaluation for the next scanline and the eight hardware fetch units.
         // Additional entries are used only by the unlimited-sprites debug option.
-        std::array<SpriteFetchUnit, 64> currentSprites{};
-        std::array<SpriteFetchUnit, 64> nextSprites{};
-        // Índice derivado, sem impacto no formato dos save states.
-        std::array<uint8_t, 256> firstSpriteAtX{};
-        void indexSprites();
+        using SpriteBank = std::array<SpriteFetchUnit, 64>;
+        std::array<SpriteBank, 2> spriteBanks{};
+        uint8_t activeSpriteBank = 0;
+        SpriteBank &currentBank() { return spriteBanks[activeSpriteBank]; }
+        SpriteBank &nextBank() { return spriteBanks[activeSpriteBank ^ 1]; }
+        // Padrão, paleta e prioridade dos sprites extras. A cor é lida no dot visível.
+        std::array<uint8_t, 256> extraSpritePixels{};
+        void prepareExtraSprites();
+        void indexExtraSprites();
+        uint16_t spritePatternAddress(const SpriteFetchUnit &sprite, int row) const;
+        // Bits 0-3 selecionam a cor, 5 indica prioridade e 6 identifica o sprite zero.
+        static constexpr uint8_t SpriteZeroPixel = 0x40;
+        uint8_t shiftSprites(bool earlyPixel);
+        // Contagem X comum às oito unidades, materializada ao salvar e no fim da linha.
+        int spriteXClocks = 0;
+        int nextSpriteX = 0;
+        void synchronizeSpriteCounters();
         int scanlineSpriteCount = 0;
         int nextScanlineSpriteCount = 0;
         bool spriteFetchOccurred = false;
@@ -234,10 +256,8 @@ namespace R2NES::Core
         uint8_t bgNextTileLsb = 0x00;
         uint8_t bgNextTileMsb = 0x00;
 
-        // Background Shift Registers
-        uint16_t bgShifterPatternLow = 0x0000;
-        uint16_t bgShifterPatternHigh = 0x0000;
-        uint16_t bgShifterAttrLow = 0x0000;
-        uint16_t bgShifterAttrHigh = 0x0000;
+        // Quatro planos intercalados em 16 pixels de 4 bits (atributo e padrão).
+        // O pixel mais à esquerda ocupa os bits 63–60.
+        uint64_t bgShifters = 0;
     };
 }
