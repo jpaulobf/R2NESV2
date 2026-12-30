@@ -397,7 +397,8 @@ namespace R2NES::Core
                 if (updates && !paused && !timingResetPending)
                 {
                     std::copy_n(pixels, frame.size(), frame.begin());
-                    worker.runBatch(advance, [&] { window->presentFrame(frame.data(), layers); });
+                    worker.runBatch(advance, [&]
+                                    { window->presentFrame(frame.data(), layers); });
                 }
                 else
                     window->presentFrame(pixels, layers);
