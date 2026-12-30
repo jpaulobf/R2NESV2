@@ -41,7 +41,9 @@ A estratégia automática usa Start, A e B e, a partir de 30 segundos, tenta ava
 
 ## Leitura do relatório
 
-Abra o HTML desde o início do lote e atualize a página para acompanhar o andamento. Para mover o relatório, mantenha os PNGs em `images` ao lado do HTML. As capturas de 256 × 240 pixels são feitas nos segundos 3, 10, 20, 30, 45, 60 e 90, até o limite escolhido, e também no último segundo. Clique em uma imagem, use as setas para navegar pelas capturas visíveis e Esc para fechar.
+Abra o HTML desde o início do lote e atualize a página para acompanhar o andamento. Para mover o relatório, mantenha os PNGs em `images` ao lado do HTML. Clique em uma imagem, use as setas para navegar pelas capturas visíveis e Esc para fechar.
+
+O tester captura imagens de 256 × 240 pixels nos segundos 3, 10, 20, 30, 45, 60 e 90, até o limite escolhido, e sempre inclui o último segundo. Em testes curtos, preenche os maiores intervalos até obter sete capturas por jogo. Com `--seconds 10`, captura nos segundos 2, 3, 5, 7, 8, 9 e 10. Abaixo de sete segundos, captura uma vez por segundo.
 
 - **Sem alertas** indica que as sondagens não encontraram sinais de problema. Verifique as capturas para avaliar a jogabilidade.
 - **Revisar** aponta tela preta ou estática, possível loop da CPU, ausência de áudio ou resposta visual inconclusiva. Uma sondagem compara um segundo com e sem comandos a partir do mesmo estado. Menus e cenas silenciosas podem produzir alertas.
