@@ -53,10 +53,10 @@ namespace R2NES::Core
         void init();
 
         // Emula um quadro, incluindo entrada, áudio e captura para rewind.
-        void update();
+        void update(int precision);
 
-        // Desenha o quadro e atualiza as janelas auxiliares de depuração.
-        void render();
+        // Atualiza as janelas auxiliares de depuração.
+        void updateViewers();
 
         // Espera por eventos ou pelo próximo prazo de atualização/renderização.
         void waitForNextWork(uint64_t iterationStart, uint64_t frequency);
@@ -71,7 +71,7 @@ namespace R2NES::Core
         void setRewind(bool enabled);
 
         // Serializa periodicamente o estado atual e o mantém no histórico limitado de rewind.
-        void captureRewindState();
+        void captureRewindState(int precision);
 
         // Restaura o próximo estado do histórico quando o intervalo de rewind é atingido.
         bool updateRewind(double deltaTime);

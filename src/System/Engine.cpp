@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "EmulationWorker.h"
 #include "SnapshotBuffer.h"
 #include <SDL3/SDL.h>
 #include <sstream>
@@ -289,6 +290,8 @@ namespace R2NES::Core
         uint64_t lastTime = SDL_GetPerformanceCounter();
         uint64_t frequency = SDL_GetPerformanceFrequency();
 
+        R2NES::System::EmulationWorker worker;
+        std::vector<uint32_t> frame(256 * 240);
         bool wasMinimized = false;
         while (!window->shouldClose() && isRunning)
         {
@@ -331,97 +334,74 @@ namespace R2NES::Core
                 fpsTimer = 0.0f;
             }
 
-            // Só processa o timing e a atualização se houver um cartucho carregado no NES
-            if (nes->isCartridgeLoaded())
+            const bool loaded = nes->isCartridgeLoaded();
+            const bool rewindReady = loaded && runningRewind && !paused && updateRewind(deltaTime);
+            const bool active = loaded && !paused && !runningRewind;
+            const bool unlimited = active && !stepByStep && uncappedSpeed;
+            int updates = 0;
+            if (active)
             {
-                // O rewind solicita apresentação no caminho comum, evitando dois
-                // renders (e duas esperas por VSync) na mesma iteração.
-                bool rewindFrameReady = false;
-                if (runningRewind && !paused)
-                {
-                    rewindFrameReady = updateRewind(deltaTime);
-                }
-                else if (!paused)
-                {
-                    if (stepByStep)
-                    {
-                        update();
-                    }
-                    else if (uncappedSpeed)
-                    {
-                        // Volta aos eventos após ~4 ms, em vez de prender a
-                        // entrada por dez frames em máquinas mais lentas.
-                        const uint64_t batchStart = SDL_GetPerformanceCounter();
-                        const uint64_t batchBudget = frequency / 250;
-                        do
-                        {
-                            update();
-                        } while (SDL_GetPerformanceCounter() - batchStart < batchBudget);
-                    }
-                    else if (vsyncEnabled && !nes->isPAL())
-                    {
-                        update();
-                    }
-                    else
-                    {
-                        // Lógica de tempo normal
-                        double updateInterval = 1.0 / targetUPS;
-                        residualTime += deltaTime * timeScale;
-
-                        // Limita atrasos acumulados para evitar muitas atualizações em um único ciclo.
-                        if (residualTime > 0.1f)
-                            residualTime = 0.1f;
-
-                        while (residualTime >= updateInterval - 0.0002)
-                        {
-                            update();
-                            residualTime -= updateInterval;
-                        }
-                    }
-                }
-
-                if (uncappedSpeed)
-                {
-                    const double renderInterval = 1.0 / targetFPS;
-                    renderResidualTime += deltaTime;
-                    if (rewindFrameReady || renderResidualTime >= renderInterval)
-                    {
-                        render();
-                        // Preserva a fração excedente também durante fast-forward.
-                        renderResidualTime = std::fmod(renderResidualTime, renderInterval);
-                    }
-                }
-                else if (vsyncEnabled)
-                {
-                    render();
-                }
+                if (stepByStep)
+                    updates = stepRequested ? 1 : 0;
+                else if (unlimited || (vsyncEnabled && !nes->isPAL()))
+                    updates = 1;
                 else
                 {
-                    double renderInterval = 1.0 / targetFPS;
-                    renderResidualTime += deltaTime;
-                    if (rewindFrameReady || renderResidualTime >= renderInterval)
+                    const double interval = 1.0 / targetUPS;
+                    residualTime = std::min(0.1, residualTime + deltaTime * timeScale);
+                    while (residualTime >= interval - 0.0002)
                     {
-                        render();
-                        // Preserva somente a fração excedente para manter a cadência de renderização.
-                        renderResidualTime = std::fmod(renderResidualTime, renderInterval);
+                        ++updates;
+                        residualTime -= interval;
                     }
                 }
             }
-            else
+
+            bool present = vsyncEnabled && !uncappedSpeed;
+            if (!present)
             {
-                // Sem ROM, a interface também respeita a cadência de vídeo.
-                if (vsyncEnabled && !uncappedSpeed)
-                    render();
-                else
+                const double interval = 1.0 / targetFPS;
+                renderResidualTime += deltaTime;
+                present = rewindReady || renderResidualTime >= interval;
+                if (present)
+                    renderResidualTime = std::fmod(renderResidualTime, interval);
+            }
+
+            const auto advance = [this, updates, unlimited, frequency, precision = window->getRewindPrecisionLevel()]
+            {
+                if (unlimited)
                 {
-                    const double renderInterval = 1.0 / targetFPS;
-                    renderResidualTime += deltaTime;
-                    if (renderResidualTime >= renderInterval)
+                    // Limita o lote a cerca de 4 ms para voltar aos eventos.
+                    const auto start = SDL_GetPerformanceCounter();
+                    do
                     {
-                        render();
-                        renderResidualTime = std::fmod(renderResidualTime, renderInterval);
-                    }
+                        update(precision);
+                    } while (SDL_GetPerformanceCounter() - start < frequency / 250);
                 }
+                else
+                    for (int i = 0; i < updates; ++i)
+                        update(precision);
+            };
+
+            // No depurador a instrução precisa terminar antes de exibir os registradores.
+            if (updates && (!present || stepByStep))
+            {
+                worker.runBatch(advance, [] {});
+                updates = 0;
+            }
+            if (present && window->prepareFrame(currentFPS))
+            {
+                // Os callbacks de menu podem pausar ou reiniciar a sessão.
+                const bool layers = window->usesGpuLayers();
+                const auto *pixels = nes->getPpu().videoOutput(layers);
+                if (updates && !paused && !timingResetPending)
+                {
+                    std::copy_n(pixels, frame.size(), frame.begin());
+                    worker.runBatch(advance, [&] { window->presentFrame(frame.data(), layers); });
+                }
+                else
+                    window->presentFrame(pixels, layers);
+                updateViewers();
             }
 
             waitForNextWork(currentTime, frequency);
@@ -531,22 +511,6 @@ namespace R2NES::Core
                 window->setLoad(true);
             }
             break;
-        case SDLK_F7:
-            if (isPressed)
-                window->windowResize(1);
-            break;
-        case SDLK_F8:
-            if (isPressed)
-                window->windowResize(2);
-            break;
-        case SDLK_F9:
-            if (isPressed)
-                window->windowResize(3);
-            break;
-        case SDLK_F10:
-            if (isPressed)
-                window->windowResize(4);
-            break;
         case SDLK_F11:
             if (isPressed)
                 window->windowBorderlessFullscreen();
@@ -626,19 +590,19 @@ namespace R2NES::Core
     }
 
     // Salva snapshots espaçados do NES em uma fila com duração máxima configurada.
-    void Engine::captureRewindState()
+    void Engine::captureRewindState(int precision)
     {
         // Não avança o intervalo nem serializa o NES com rewind desligado.
         if (!rewindEnabled)
             return;
 
-        if (++framesSinceLastRewindState < rewindStateIntervalFrames[window->getRewindPrecisionLevel()])
+        if (++framesSinceLastRewindState < rewindStateIntervalFrames[precision])
             return;
 
         framesSinceLastRewindState = 0;
 
         const size_t maximumStates = static_cast<size_t>(
-            std::ceil(rewindHistorySeconds * targetUPS / rewindStateIntervalFrames[window->getRewindPrecisionLevel()]));
+            std::ceil(rewindHistorySeconds * targetUPS / rewindStateIntervalFrames[precision]));
         if (maximumStates == 0)
             return;
 
@@ -711,7 +675,7 @@ namespace R2NES::Core
     }
 
     // Executa um quadro ou instrução, encaminha o áudio produzido e registra rewind.
-    void Engine::update()
+    void Engine::update(int precision)
     {
         inputManager->update(*nes, emulatedFrameCount);
         bool completedFrame = false;
@@ -757,7 +721,7 @@ namespace R2NES::Core
                 audioManager->queueAudio();
             }
 
-            captureRewindState();
+            captureRewindState(precision);
         }
 
         if (completedFrame)
@@ -767,15 +731,12 @@ namespace R2NES::Core
         }
     }
 
-    // Exibe o framebuffer e alimenta os visualizadores auxiliares que estiverem abertos.
-    void Engine::render()
+    // O lote terminou e os visualizadores podem acessar o NES novamente.
+    void Engine::updateViewers()
     {
         // Usamos o disassembly já armazenado e o PC atual da CPU
         auto &cpu = nes->getCpu();
         uint16_t currentPC = cpu.pc;
-
-        // Renderiza apenas a tela do NES e o FPS
-        window->render(nes->getPpu().getFrameBuffer(), currentFPS);
 
         // Se o OAM Viewer estiver aberto, envia os dados da PPU
         if (window->isOamViewerOpen() && nes->isCartridgeLoaded())
