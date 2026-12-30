@@ -23,6 +23,12 @@ namespace R2NES::Core
         Mapper004(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, const Configuration &config);
         static bool supports(uint16_t prgBanks, uint16_t chrBanks, MirrorMode mirror, const Configuration &config);
         void loadTrainer(const uint8_t *data);
+
+        // O T9552 permuta as linhas de endereço depois da seleção do banco.
+        const std::array<uint32_t, 4> *directPrgBanks() const
+        {
+            return configuration.submapper == 5 ? nullptr : &pPRGMode;
+        }
         ~Mapper004();
         std::vector<uint8_t> getBatteryData() const override;
         bool setBatteryData(const std::vector<uint8_t> &data) override;
@@ -64,7 +70,7 @@ namespace R2NES::Core
         MirrorMode ogMirrorMode = MirrorMode::HORIZONTAL;
 
         uint8_t pRegister[8] = {0};
-        uint32_t pPRGMode[4] = {0};
+        std::array<uint32_t, 4> pPRGMode{};
         uint32_t pCHRMode[8] = {0};
 
         bool bIRQEnabled = false;

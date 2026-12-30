@@ -43,7 +43,8 @@ namespace R2NES::Core
 		void onPpuBackgroundTile(int16_t scanline, uint8_t column) override;
 		bool cpuMapWrite(uint16_t addr, uint32_t &mapped_addr, uint8_t data, uint32_t systemClockCounter) override;
 		bool ppuMapRead(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter) override;
-		bool ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter) override;
+		bool ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter,
+						PpuReadContext context = PpuReadContext::Cpu) override;
 		bool ppuMapWrite(uint16_t addr, uint32_t &mapped_addr, uint8_t data, uint32_t systemClockCounter) override;
 		void setPpuReadContext(PpuReadContext context) override;
 

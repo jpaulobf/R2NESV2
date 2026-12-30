@@ -90,11 +90,11 @@ namespace R2NES::Core
             return true;
         return Mapper090::ppuMapRead(addr, mapped, data, clock);
     }
-    bool Mapper211::ppuMapPeek(uint16_t addr, uint32_t &mapped, uint8_t &data, uint32_t clock)
+    bool Mapper211::ppuMapPeek(uint16_t addr, uint32_t &mapped, uint8_t &data, uint32_t clock, PpuReadContext context)
     {
         if (mapNametable(addr, mapped, data))
             return true;
-        return Mapper090::ppuMapPeek(addr, mapped, data, clock);
+        return Mapper090::ppuMapPeek(addr, mapped, data, clock, context);
     }
     bool Mapper211::ppuMapWrite(uint16_t addr, uint32_t &mapped, uint8_t data, uint32_t clock)
     {

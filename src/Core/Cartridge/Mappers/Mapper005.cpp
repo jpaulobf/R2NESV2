@@ -731,10 +731,13 @@ namespace R2NES::Core
 		return mapPpuRead(addr, mapped_addr, data, ppuReadContext);
 	}
 
-	bool Mapper005::ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter)
+	bool Mapper005::ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter,
+							   PpuReadContext context)
 	{
-		// O visualizador consulta a janela de PPUDATA sem capturar atributos de tiles.
-		return mapPpuRead(addr, mapped_addr, data, PpuReadContext::Cpu);
+		// Preserva o banco dos sprites 8x16. O visualizador usa PPUDATA e
+		// nenhuma das consultas deve capturar atributos de background.
+		const auto window = context == PpuReadContext::Sprite ? context : PpuReadContext::Cpu;
+		return mapPpuRead(addr, mapped_addr, data, window);
 	}
 
 	bool Mapper005::mapPpuRead(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, PpuReadContext context)

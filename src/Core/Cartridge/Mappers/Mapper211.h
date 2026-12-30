@@ -11,7 +11,7 @@ namespace R2NES::Core
         Mapper211(uint16_t prg, uint16_t chr);
         bool cpuMapWrite(uint16_t, uint32_t &, uint8_t, uint32_t) override;
         bool ppuMapRead(uint16_t, uint32_t &, uint8_t &, uint32_t) override;
-        bool ppuMapPeek(uint16_t, uint32_t &, uint8_t &, uint32_t) override;
+        bool ppuMapPeek(uint16_t, uint32_t &, uint8_t &, uint32_t, PpuReadContext = PpuReadContext::Cpu) override;
         bool ppuMapWrite(uint16_t, uint32_t &, uint8_t, uint32_t) override;
         void onPpuAddress(uint16_t, uint32_t) override;
         VRAM *getCiram() override { return &ciram; }

@@ -110,7 +110,8 @@ namespace R2NES::Core
         return true;
     }
 
-    bool Mapper009::ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter)
+    bool Mapper009::ppuMapPeek(uint16_t addr, uint32_t &mapped_addr, uint8_t &data, uint32_t systemClockCounter,
+                               PpuReadContext)
     {
         if (addr > 0x1FFF)
             return false;
