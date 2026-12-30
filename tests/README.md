@@ -1011,6 +1011,9 @@ renderer. It checks memory callback bounds, read-only memory, all six viewers,
 ImGui context restoration, keyboard isolation between windows, routing of two
 virtual gamepads while ignoring a third, hotplug removal, event handling, audio
 queueing/clearing/reopening, and destruction before SDL shutdown.
+It also runs a synthetic NES cartridge on the emulation thread while presenting
+frames on the main thread, checks synchronization after exceptions, and tests
+the Display menu filters and recovery from an unavailable renderer.
 
 ```powershell
 cmake --build build --target sdl3-integration-tests
@@ -1020,6 +1023,30 @@ ctest --test-dir build -R '^sdl3-integration$' --output-on-failure
 CTest supplies the dummy driver environment and an isolated working directory.
 These tests do not validate physical controllers, audible output, GPU drivers,
 or interactive fullscreen behavior.
+
+To exercise the installed renderers on a desktop, run the optional test below
+from the repository root. It opens a window and switches drivers using the
+Display menu. It checks the active driver, window dimensions, VSync and filter.
+Use a separate working directory because this test saves its renderer choice.
+A driver compiled into SDL but unavailable on the machine will fail this test.
+
+```powershell
+New-Item -ItemType Directory -Force build/renderer-test | Out-Null
+Push-Location build/renderer-test
+try { ../../bin/sdl3-integration-tests.exe --renderers } finally { Pop-Location }
+```
+
+The headless `ppu-raster` test compares CPU and layered output, including
+sprite priority, mid-frame palette changes, Zapper, Sprite 0 Hit and restoring
+partial frames with a different output mode.
+
+On a Windows desktop with DirectX 12, use the same isolated working directory
+as above and replace `--renderers` with `--gpu`. This switches the GPPU on
+through the menu, reads back six GPU frames for exact comparison with CPU
+colors and scanlines, then compares all five shader presets against Direct3D 11
+at native and cropped sizes. The RGB tolerance is four levels per channel
+with a mean absolute error of at most 0.001 on the 0-255 scale. It also checks
+failed preset loads, shader selection and renderer restoration.
 
 ## APU output suppression
 
