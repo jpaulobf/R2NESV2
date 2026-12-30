@@ -18,6 +18,22 @@ int main()
     {
         FixtureNES nes("");
         auto &bus = nes.getBus();
+        bus.cpuWrite(0x17FF, 0xB2);
+        bus.cpuWrite(0x0000, 0x41);
+        for (uint16_t base : {0x0000, 0x0800, 0x1000, 0x1800})
+        {
+            check(bus.cpuRead(base) == 0x41, "RAM mirror start");
+            check(bus.cpuRead(base + 0x7FF, true) == 0xB2 && bus.cpuDataBus == 0x41 &&
+                      bus.cpuInternalBusBit5 == 0,
+                  "RAM peek changed bus");
+            check(bus.cpuRead(base + 0x7FF) == 0xB2 && bus.cpuDataBus == 0xB2 &&
+                      bus.cpuInternalBusBit5 == 0x20,
+                  "RAM mirror end");
+        }
+        bus.beginCpuProbe();
+        bus.cpuRead(0x1800);
+        check(bus.endCpuProbe() == 0x1800 && bus.cpuDataBus == 0xB2, "RAM probe changed bus");
+
         auto &pad = nes.getJoysticks().controller1;
         pad.setButton(IO::BUTTON_A, true);
         pad.setButton(IO::BUTTON_B, false);

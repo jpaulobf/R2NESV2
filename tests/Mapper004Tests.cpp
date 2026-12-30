@@ -292,6 +292,51 @@ static void states()
             }
         }
 }
+static void cpuBusBanks()
+{
+    for (unsigned sub : {0u, 1u, 2u, 3u, 4u, 5u})
+    {
+        auto image = rom(32, 1, true, sub, sub == 1 ? 4 : 7);
+        for (unsigned bank = 0; bank < 64; ++bank)
+            std::fill_n(image.begin() + 16 + bank * 8192, 8192, uint8_t(bank));
+        Bus bus;
+        bus.setCartridge(std::make_shared<Cartridge>(image));
+        check(bus.cart->isValid(), "MMC3 bus fixture rejected");
+        auto mapper = bus.cart->getMapper();
+        auto verify = [&]
+        {
+            for (uint16_t addr : {0x8000, 0x9FFF, 0xA000, 0xBFFF, 0xC000, 0xDFFF, 0xE000, 0xFFFF})
+            {
+                const uint8_t expected = image[16 + prg(*mapper, addr)];
+                bus.cpuDataBus = 0xA5;
+                bus.cpuInternalBusBit5 = 0x20;
+                check(bus.cpuRead(addr, true) == expected && bus.cpuDataBus == 0xA5 &&
+                          bus.cpuInternalBusBit5 == 0x20,
+                      "PRG peek changed bus or returned wrong bank");
+                check(bus.cpuRead(addr) == expected && bus.cpuDataBus == expected &&
+                          bus.cpuInternalBusBit5 == (expected & 0x20),
+                      "PRG bus mismatch");
+                check(bus.readOamDmaSource(addr, 0x8000) == expected, "DMA used stale PRG bank");
+            }
+        };
+        verify();
+        bus.cpuWrite(0x8000, 6);
+        bus.cpuWrite(0x8001, 0xE2);
+        verify();
+        std::stringstream snapshot(state(*mapper));
+        bus.cpuWrite(0x8000, 0x47);
+        bus.cpuWrite(0x8001, 13);
+        if (sub == 5)
+            bus.cpuWrite(0x5000, 2);
+        verify();
+        mapper->reset();
+        verify();
+        mapper->loadState(snapshot);
+        check(bool(snapshot), "MMC3 bus fixture restore failed");
+        verify();
+    }
+}
+
 static void scrambling()
 {
     Mapper004::Configuration config;
@@ -319,6 +364,8 @@ static void scrambling()
         std::stringstream restore(saved);
         m.loadState(restore);
         check(restore.good() && state(m) == saved, "T9552 pattern not restored");
+        check(prg(m, 0x9FFF) == expectedPrg[pattern & 3] * 0x2000 + 0x1FFF, "T9552 restored PRG offset");
+        check(chr(m, 0x13FF) == expectedChr[pattern] * 0x400 + 0x3FF, "T9552 restored CHR offset");
     }
 }
 static void cpuIrq(const std::filesystem::path &dir)
@@ -700,6 +747,7 @@ int main(int argc, char **argv)
         ram();
         states();
         scrambling();
+        cpuBusBanks();
         cpuIrq(argv[1]);
         integration(argv[1]);
         invalid(argv[1]);

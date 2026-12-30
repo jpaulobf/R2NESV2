@@ -272,6 +272,48 @@ static void images(const std::filesystem::path &dir)
     }
     check(!Mapper009::supports(8, 16, MirrorMode::FOUR_SCREEN), "Four-screen accepted");
 }
+static void unlimitedSpriteLatches()
+{
+    for (bool upper : {false, true})
+        for (bool unlimited : {false, true})
+        {
+            auto nes = std::make_unique<FixtureNES>("");
+            check(nes->insertCartridge(std::make_shared<FixtureCartridge>(rom())), "MMC2 sprite fixture");
+            auto &ppu = nes->getPpu();
+            auto &mapper = *static_cast<Mapper009 *>(nes->getBus().cart->getMapper().get());
+            configure(mapper);
+            ppu.setUnlimitedSprites(unlimited);
+            for (int i = 0; i < 262 * 341; ++i)
+                ppu.clock();
+            ppu.cpuWrite(0x2000, upper ? 8 : 0);
+            ppu.cpuWrite(0x2003, 0);
+            for (int i = 0; i < 64; ++i)
+            {
+                ppu.cpuWrite(0x2004, i < 9 ? 40 : 0xff);
+                // O oitavo fetch seleciona FD. O nono sprite tentaria voltar a FE.
+                ppu.cpuWrite(0x2004, i == 7 ? 0xfd : i == 8 ? 0xfe
+                                                            : 1);
+                ppu.cpuWrite(0x2004, 0);
+                ppu.cpuWrite(0x2004, i == 8 ? 64 : 100);
+            }
+            ppu.ppuWrite(0x3f00, 0x0f);
+            ppu.ppuWrite(0x3f13, 0x30);
+            ppu.cpuWrite(0x2001, 0x14);
+            for (int i = 0; i < 340 + 41 * 341 + 50; ++i)
+                ppu.clock();
+            const uint16_t table = upper ? 0x1000 : 0;
+            check(chr(mapper, table, true) == (upper ? 3u : 1u) * 4096, "Eighth sprite did not select FD");
+            const auto before = state(mapper);
+            for (int i = 0; i < 40; ++i)
+                ppu.clock();
+            check(state(mapper) == before, "Ninth sprite changed MMC2 latch during composition");
+            check(ppu.getFrameBuffer()[41 * 256 + 65] == PPU::getSystemPalette()[unlimited ? 0x30 : 0x0f],
+                  "Ninth sprite visibility mismatch");
+            // A leitura real do mesmo endereço ainda precisa trocar o banco.
+            ppu.ppuReadSprite(table + 0xfe8);
+            check(chr(mapper, table, true) == (upper ? 4u : 2u) * 4096, "Real FE fetch stopped switching banks");
+        }
+}
 static std::string consoleState(NES &nes)
 {
     std::stringstream s;
@@ -341,6 +383,7 @@ int main(int argc, char **argv)
         states();
         images(argv[1]);
         console(argv[1]);
+        unlimitedSpriteLatches();
         std::cout << "Mapper 9 tests passed (PRG/CHR, latches, ROM protection, open bus, viewer, states, invalid images)\n";
         return 0;
     }

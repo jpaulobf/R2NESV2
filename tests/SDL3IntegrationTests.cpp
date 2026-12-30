@@ -172,7 +172,7 @@ static void testGpu(Window &window)
     auto *backend = renderer();
     for (unsigned i = 0; i < dots.size(); ++i)
     {
-        dots[i] = ((i % 5) << 16) | ((i / 8) & 63) | (((i / 512) & 63) << 8) |
+        dots[i] = (((i / 8) % VideoDot::BankCount) << 16) | ((i / 8) & 63) | (((i / 512) & 63) << 8) |
                   ((i & 1) ? VideoDot::BackgroundOpaque : 0) | ((i & 2) ? VideoDot::SpriteVisible : 0) |
                   ((i & 4) ? VideoDot::BehindBackground : 0);
         if (i % 17 == 0)

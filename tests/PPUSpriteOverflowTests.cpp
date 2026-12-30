@@ -52,10 +52,11 @@ static void testOverflow(bool unlimited, int spriteCount, uint8_t mask, bool tal
     check((ppu.cpuRead(0x2002) & 0x20) == 0, "Pre-render did not clear overflow");
 }
 
-static void testOverflowFlagPhaseAndState()
+static void testOverflowFlagPhaseAndState(bool unlimited)
 {
     PPU ppu;
     ppu.reset();
+    ppu.setUnlimitedSprites(unlimited);
     for (int dot = 0; dot < 262 * 341; ++dot)
         ppu.clock();
     ppu.cpuWrite(0x2003, 0);
@@ -1116,7 +1117,8 @@ int main()
               "pre-render did not clear sprite zero identity while preserving sprite pixels");
         testHybridNametableAddress();
         testBackgroundSerialInput();
-        testOverflowFlagPhaseAndState();
+        testOverflowFlagPhaseAndState(false);
+        testOverflowFlagPhaseAndState(true);
         testCpuStatusReadPhase();
         testCpuOamReadPhase();
         testCpuPpuDataReadDuringRendering(false);

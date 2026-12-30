@@ -1314,6 +1314,48 @@ static void splitIntegration(NES &nes)
         check(!nes.loadState(invalid) && consoleState(nes) == after, "Semantic mapper failure did not roll back console");
     }
 }
+static void unlimitedSpriteBanks(NES &nes)
+{
+    auto &ppu = nes.getPpu();
+    auto &bus = nes.getBus();
+    auto &mapper = *bus.cart->getMapper();
+    std::string normal;
+    for (bool unlimited : {false, true})
+    {
+        ppu.reset();
+        mapper.reset();
+        ppu.setUnlimitedSprites(unlimited);
+        for (int i = 0; i < 262 * 341; ++i)
+            ppu.clock();
+        bus.cpuWrite(0x2000, 0x20); // 8x16, com bancos separados para sprites e fundo.
+        bus.cpuWrite(0x5101, 3);
+        bus.cpuWrite(0x5120, 1); // A: plano baixo.
+        bus.cpuWrite(0x5128, 2); // B: plano alto e última janela selecionada.
+        ppu.ppuWrite(0x3f00, 0x0f);
+        ppu.ppuWrite(0x3f11, 0x30);
+        ppu.ppuWrite(0x3f12, 0x16);
+        for (int i = 0; i < 9; ++i)
+        {
+            ppu.cpuWrite(0x2004, 40);
+            ppu.cpuWrite(0x2004, 0);
+            ppu.cpuWrite(0x2004, 0);
+            ppu.cpuWrite(0x2004, i == 8 ? 64 : 16);
+        }
+        ppu.cpuWrite(0x2003, 0);
+        bus.cpuWrite(0x2001, 0x14);
+        for (int i = 0; i < 340 + 41 * 341 + 80; ++i)
+            ppu.clock();
+        uint8_t data = 0;
+        check(bus.ppuPeek(0, data) && data == 0, "MMC5 viewer must still use B");
+        const auto *pixels = ppu.getFrameBuffer() + 41 * 256;
+        check(pixels[16] == PPU::getSystemPalette()[0x30], "MMC5 hardware sprite must use A");
+        check(pixels[64] == PPU::getSystemPalette()[unlimited ? 0x30 : 0x0f], "MMC5 extra sprite must use A");
+        if (!unlimited)
+            normal = state(mapper);
+        else
+            check(state(mapper) == normal, "Extra sprites changed MMC5 state");
+    }
+}
 static void irqIntegration(NES &nes)
 {
     auto &bus = nes.getBus();
@@ -1751,6 +1793,7 @@ static void console(const std::filesystem::path &dir)
         {
             ppuIntegration(nes);
             splitIntegration(nes);
+            unlimitedSpriteBanks(nes);
             irqIntegration(nes);
             exRamAndDebugIntegration(nes);
             ciramIntegration(nes);
