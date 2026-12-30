@@ -103,6 +103,8 @@ namespace R2NES::System
         else
         {
             nes.getJoysticks().port2Device = R2NES::Core::IO::DeviceType::Gamepad;
+            nes.getPpu().setZapperPos(-1, -1);
+            nes.getBus().setZapperTrigger(false);
         }
     }
 

@@ -179,6 +179,8 @@ namespace R2NES::Core
 
             if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST && e.window.windowID == SDL_GetWindowID(window))
             {
+                if (e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || e.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+                    mouseState = {};
                 if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST)
                     releaseMenuPause(true);
                 else if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
@@ -293,6 +295,8 @@ namespace R2NES::Core
                 float renderX, renderY;
                 if (SDL_RenderCoordinatesFromWindow(renderer, mouseX, mouseY, &renderX, &renderY))
                     mouseState = currentVideoLayout().mapMouse(renderX, renderY, pressed);
+                else
+                    mouseState = {};
             }
 
             if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
