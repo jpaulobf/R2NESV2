@@ -14,5 +14,6 @@ namespace R2NES::Core
     // Aceita entradas armazenadas ou comprimidas com DEFLATE e verifica o CRC.
     // Retorna true e substitui rom em caso de sucesso; caso contrário, retorna
     // false e preserva rom. Arquivos ZIP64 e divididos em discos não são aceitos.
-    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom);
+    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom,
+                           std::string *entry = nullptr);
 }

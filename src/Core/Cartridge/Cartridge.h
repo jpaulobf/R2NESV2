@@ -3,6 +3,7 @@
 #include "Core/Cartridge/Mappers/Mapper.h"
 #include "Core/Cartridge/ROM/CHRROM.h"
 #include "Core/Cartridge/ROM/PRGROM.h"
+#include "Core/Cartridge/UNIF.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -16,7 +17,15 @@ namespace R2NES::Core
     class Cartridge
     {
     public:
-        explicit Cartridge(const std::vector<uint8_t> &rom);
+        // Diagnóstico opcional, inclusive se a imagem for rejeitada.
+        struct LoadInfo
+        {
+            int mapper = -1, submapper = -1;
+            bool missingMapper = false;
+            UNIFBoard unif;
+            std::string unifError;
+        };
+        explicit Cartridge(const std::vector<uint8_t> &rom, LoadInfo *info = nullptr);
         virtual ~Cartridge();
 
         // Leitura/Escrita do lado da CPU
@@ -98,7 +107,7 @@ namespace R2NES::Core
 
     private:
         std::string calculateRomHash(const std::vector<uint8_t> &buffer);
-        bool loadFromBuffer(const std::vector<uint8_t> &buffer);
+        bool loadFromBuffer(const std::vector<uint8_t> &buffer, LoadInfo &info);
         std::unique_ptr<PRGROM> prgROM;
         std::unique_ptr<CHRROM> chrROM;
         template <class T, class... Args>

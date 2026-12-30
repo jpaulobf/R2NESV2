@@ -40,7 +40,7 @@ namespace R2NES::Core
         }
     }
 
-    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom)
+    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom, std::string *entry)
     {
         // O diretório central fornece os metadados, inclusive quando há descritor de dados.
         if (zip.size() < 22 || zip.size() > MaxZipFileSize)
@@ -64,6 +64,7 @@ namespace R2NES::Core
 
         size_t p = cdOffset;
         std::vector<uint8_t> selected;
+        std::string selectedName;
         bool found = false;
 
         // Percorre todo o diretório, mesmo após encontrar a primeira ROM.
@@ -126,6 +127,8 @@ namespace R2NES::Core
                 if (crc32(0, result.data(), unpacked) != crc)
                     return false;
                 selected = std::move(result);
+                if (entry)
+                    selectedName = name;
                 found = true;
             }
             p += length;
@@ -133,6 +136,8 @@ namespace R2NES::Core
         if (!found || p != end)
             return false;
         rom = std::move(selected);
+        if (entry)
+            *entry = std::move(selectedName);
         return true;
     }
 }

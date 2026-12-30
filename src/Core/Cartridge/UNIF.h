@@ -5,6 +5,14 @@
 
 namespace R2NES::Core
 {
+    struct UNIFBoard
+    {
+        std::string name;
+        int mapper = -1;
+        bool unsupported = false;
+    };
+
     // Normaliza as placas UNIF explicitamente suportadas, sem alterar a ROM original.
-    bool decodeSachenUNIF(const std::vector<uint8_t> &input, std::vector<uint8_t> &ines, std::string &error);
+    bool decodeSachenUNIF(const std::vector<uint8_t> &input, std::vector<uint8_t> &ines, std::string &error,
+                          UNIFBoard *info = nullptr);
 }

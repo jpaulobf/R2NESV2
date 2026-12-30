@@ -5,8 +5,11 @@
 
 namespace R2NES::Core
 {
-    bool decodeSachenUNIF(const std::vector<uint8_t> &input, std::vector<uint8_t> &ines, std::string &error)
+    bool decodeSachenUNIF(const std::vector<uint8_t> &input, std::vector<uint8_t> &ines, std::string &error,
+                          UNIFBoard *info)
     {
+        if (info)
+            *info = {};
         const auto fail = [&](const char *message)
         { error = message; return false; };
         const auto le32 = [&](size_t p)
@@ -16,8 +19,6 @@ namespace R2NES::Core
         };
         if (input.size() < 32 || std::string(input.begin(), input.begin() + 4) != "UNIF")
             return fail("Truncated or invalid UNIF header");
-        if (le32(4) > 7)
-            return fail("Unsupported UNIF version");
         struct Chunk
         {
             size_t offset = 0, length = 0;
@@ -75,8 +76,22 @@ namespace R2NES::Core
                                                         : board == "SACHEN-74LS374N" ? 150
                                                         : board == "CNROM"           ? 3
                                                                                      : 0;
+        // Mesmo em versões não suportadas, o MAPR validado ajuda a identificar
+        // a placa. A versão continua sendo verificada antes da normalização.
+        if (info)
+        {
+            info->name = board;
+            if (mapper)
+                info->mapper = static_cast<int>(mapper);
+        }
+        if (le32(4) > 7)
+            return fail("Unsupported UNIF version");
+        if (board.empty())
+            return fail("Missing UNIF MAPR");
         if (!mapper)
         {
+            if (info)
+                info->unsupported = true;
             error = "Unsupported UNIF board: " + board;
             return false;
         }

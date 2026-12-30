@@ -6,7 +6,7 @@
 #include <utility>
 namespace R2NES::System
 {
-    bool readRomFile(const std::string &path, size_t limit, std::vector<uint8_t> &data)
+    bool readRomFile(const std::filesystem::path &path, size_t limit, std::vector<uint8_t> &data)
     {
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in)
@@ -22,16 +22,18 @@ namespace R2NES::System
         return true;
     }
 
-    bool readRomImage(const std::string &path, std::vector<uint8_t> &data)
+    bool readRomImage(const std::filesystem::path &path, std::vector<uint8_t> &data, std::string *entry)
     {
-        auto ext = std::filesystem::path(path).extension().string();
+        if (entry)
+            entry->clear();
+        auto ext = path.extension().u8string();
         std::transform(ext.begin(), ext.end(), ext.begin(),
                        [](unsigned char c)
                        { return static_cast<char>(std::tolower(c)); });
         if (ext == ".zip")
         {
             std::vector<uint8_t> archive;
-            return readRomFile(path, Core::MaxZipFileSize, archive) && Core::extractRomFromZip(archive, data);
+            return readRomFile(path, Core::MaxZipFileSize, archive) && Core::extractRomFromZip(archive, data, entry);
         }
         return (ext == ".nes" || ext == ".unf" || ext == ".unif") &&
                readRomFile(path, Core::MaxRomFileSize, data);
