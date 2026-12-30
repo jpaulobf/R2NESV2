@@ -232,6 +232,33 @@ namespace
         return s.str();
     }
 
+    std::vector<unsigned> captureTimes(unsigned seconds)
+    {
+        std::vector<unsigned> times;
+        for (unsigned s : {3u, 10u, 20u, 30u, 45u, 60u, 90u})
+            if (s < seconds)
+                times.push_back(s);
+        times.push_back(seconds);
+
+        // Em lotes curtos, divida o maior intervalo sem perder os marcos originais.
+        while (times.size() < std::min(7u, seconds))
+        {
+            unsigned previous = 0, gap = 0;
+            auto next = times.begin();
+            for (auto it = times.begin(); it != times.end(); ++it)
+            {
+                if (*it - previous >= gap)
+                {
+                    gap = *it - previous;
+                    next = it;
+                }
+                previous = *it;
+            }
+            times.insert(next, *next - gap / 2);
+        }
+        return times;
+    }
+
     void testRom(const Options &opt, const fs::path &path, const std::string &prefix, Result &r)
     {
         std::string entry;
@@ -279,6 +306,7 @@ namespace
         const auto framesUntil = [pal](unsigned s)
         { return unsigned(std::lround(s * (pal ? 50.00698 : 60.09881))); };
         unsigned black = 0, still = 0, loop = 0;
+        const auto shots = captureTimes(opt.seconds);
         Bytes previous;
         for (unsigned t = 0; t < opt.seconds; ++t)
         {
@@ -320,7 +348,7 @@ namespace
             black = dark ? black + 1 : 0;
             loop = maxPc - minPc <= 16 ? loop + 1 : 0;
             const unsigned s = r.seconds = t + 1;
-            if (s == 3 || s == 10 || s == 20 || s == 30 || s == 45 || s == 60 || s == 90 || s == opt.seconds)
+            if (std::binary_search(shots.begin(), shots.end(), s))
             {
                 auto image = "images/" + prefix + "-" + std::to_string(s) + ".png";
                 writePng(opt.output / image, pixels);
