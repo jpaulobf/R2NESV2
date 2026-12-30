@@ -27,11 +27,19 @@ jobs:
       - name: Configure CMake
         # Forçamos o gerador MinGW para bater com seu CMakeLists.txt que exige gcc/g++
         run: |
-          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DR2NES_WINDOWS_GUI_SUBSYSTEM=ON
 
       - name: Build Project
         run: |
           cmake --build build --config Release
+
+      - name: Verify Windows GUI subsystem
+        shell: pwsh
+        run: |
+          $headers = & objdump -p bin/R2NESV2.exe
+          if ($LASTEXITCODE -ne 0 -or -not ($headers -match '^Subsystem\s+0*2\s')) {
+            throw 'O executável deve usar o subsistema Windows GUI.'
+          }
 
       - name: Run tests
         run: ctest --test-dir build --output-on-failure --parallel 2
