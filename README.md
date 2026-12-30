@@ -31,7 +31,7 @@ ROM images are limited to 64 MiB and ZIP archives to 128 MiB. ZIP loading
 supports stored and DEFLATE entries, including data descriptors, and checks
 sizes and CRC. Encrypted, multi-disk and ZIP64 archives are not supported.
 
-Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 11, 23, 27, 40, 51, 52, 58, 66, 69, 71, 79, 83, 90, 91, 147, 150, 187, 189, 202, 210, 211, and 212**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
+Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 16, 23, 27, 40, 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 118, 147, 150, 187, 189, 202, 210, 211, and 212**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
 
 Recent accuracy work covers CPU interrupts and unofficial instructions, OAM and DMC DMA, APU frame and DMC timing, and PPU register, rendering and sprite evaluation behavior. Regression tests exercise cycle timing, open bus, state restoration and mapper behavior. Optimizations also reduce rewind allocations, repeated CPU instruction classification and PPU bookkeeping; performance gains depend on the game and settings.
 
@@ -57,7 +57,7 @@ Load a `.nes`, `.unf`, `.unif`, or `.zip` image from the **File** menu. Enable r
 
 Gamepads support directional and action buttons, Start/Back, and turbo controls. Configure keyboard bindings under **Input → Configure Keyboard**, choose the save-state slot under **File → Save State Slot**, and enable the Zapper under **Input**.
 
-Save states are stored in `savestates/`. Battery saves use `battery/<ROM CRC32>.sav`, relative to the working directory, and are written on ROM replacement, unload, or normal exit. Battery persistence covers mappers 1, 4, 5, 23, 27, 52, 69 and 210 when battery-backed RAM is present, and explicitly declared mapper 9 RAM extensions; standard Punch-Out!! has no battery. Read/write failures are shown in the interface.
+Save states are stored in `savestates/`. Battery saves use `battery/<ROM CRC32>.sav`, relative to the working directory, and are written on ROM replacement, unload, or normal exit. Battery persistence covers mappers 1, 4, 5, 10, 23, 27, 52, 68, 69, 118 and 210 with battery-backed RAM, mapper 16 with serial EEPROM, and explicitly declared mapper 9 RAM extensions. Standard Punch-Out!! has no battery. Read/write failures are shown in the interface.
 
 ## Compatibility
 
@@ -118,6 +118,12 @@ zlib for ZIP support; CMake fetches it on the first configuration. Headless
 test executables are placed in `build-headless/bin/`. SDL audio, event and
 window integration tests are available only with `R2NES_BUILD_GUI=ON` (the
 default). The snapshot buffer and core tests run in both configurations.
+
+### Offline ROM tester
+
+Build the `R2NESV2-Tester` target to scan a ROM directory without opening the GUI.
+The [offline tester guide](docs/RomTester.md) covers batch options, screenshots,
+the interactive HTML report and the filters for missing mappers and unsupported UNIF boards.
 
 ### Tests
 
