@@ -1,4 +1,5 @@
 #include "Window.h"
+#include "RenderBackends.h"
 #include "FullscreenMenu.h"
 #include <imgui.h>
 #include <string>
@@ -26,13 +27,36 @@ namespace R2NES::Core
                 }
                 ImGui::EndMenu();
             }
+            ImGui::Separator();
             if (ImGui::MenuItem("VSync", nullptr, vsyncEnabled))
                 setVSync(!vsyncEnabled);
+            if (ImGui::BeginMenu("Render", !gpu))
+            {
+                const std::string_view current = SDL_GetRendererName(renderer);
+                for (const auto &backend : renderBackends)
+                    if (ImGui::MenuItem(backend.label, nullptr, current == backend.driver, rendererAvailable(backend.driver)))
+                        pendingRenderer = backend.driver;
+                if (rendererFailed)
+                    ImGui::TextDisabled("Renderer unavailable. Using %s.", current.data());
+                ImGui::EndMenu();
+            }
+#ifdef _WIN32
+            if (ImGui::MenuItem("Render with GPU", nullptr, gpu != nullptr, rendererAvailable(SDL_GPU_RENDERER)))
+                pendingRenderer = gpu ? cpuRenderer : SDL_GPU_RENDERER;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Requires DirectX 12. Runs shader presets on the same GPU device.");
+            if (gpuFailed)
+                ImGui::TextDisabled("GPU unavailable. Using CPU.");
+#endif
+            ImGui::Separator();
+            if (ImGui::MenuItem("Integer Scaling", nullptr, &integerScaling))
+                configManager.setValue("integer_scaling", integerScaling ? "1" : "0");
             ImGui::Separator();
             for (int scaleValue = 1; scaleValue <= 4; ++scaleValue)
             {
                 const std::string label = std::to_string(scaleValue) + "x";
-                if (ImGui::MenuItem(label.c_str(), nullptr, currentWindowX == scaleValue))
+                const std::string shortcut = "Ctrl+" + std::to_string(scaleValue);
+                if (ImGui::MenuItem(label.c_str(), shortcut.c_str(), currentWindowX == scaleValue))
                     windowResize(scaleValue);
             }
             ImGui::Separator();
@@ -42,8 +66,12 @@ namespace R2NES::Core
             if (ImGui::MenuItem("Fullscreen", "Ctrl+F ou Alt+Enter"))
                 windowBorderlessFullscreen();
             ImGui::Separator();
-            if (ImGui::MenuItem("Bilinear Filtering", nullptr, bilinearFiltering))
-                setBilinearFiltering(!bilinearFiltering);
+            const auto filter = videoFilter();
+            if (ImGui::MenuItem("Bilinear Filter", nullptr, filter == SDL_SCALEMODE_LINEAR))
+                setVideoFilter(filter == SDL_SCALEMODE_LINEAR ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+            if (ImGui::MenuItem("Pixel Art", nullptr, filter == SDL_SCALEMODE_PIXELART))
+                setVideoFilter(filter == SDL_SCALEMODE_PIXELART ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART);
+            ImGui::Separator();
             if (ImGui::MenuItem("Scanlines", nullptr, scanlines))
                 setScanlines(!scanlines);
             if (ImGui::BeginMenu("Scanlines Level", scanlines))
