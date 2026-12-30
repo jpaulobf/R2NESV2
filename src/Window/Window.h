@@ -22,6 +22,7 @@
 #include "KeyboardDialog.h"
 #include "KeyboardConfig.h"
 #include "Common/Common.h"
+#include "VideoLayout.h"
 #include "imgui.h"
 #include "MemoryAccess.h"
 #include "VRamViewer.h"
@@ -29,6 +30,7 @@
 namespace R2NES::Core
 {
     class NtscShaderPipeline;
+    class PPUGPU;
     class Window
     {
     public:
@@ -176,6 +178,10 @@ namespace R2NES::Core
 
         /* Atualiza a textura principal com os pixels da PPU e renderiza na tela. */
         void render(const uint32_t *pixels, float fps);
+        bool prepareFrame(float fps);
+        void presentFrame(const uint32_t *pixels, bool layers = false);
+        ShaderType currentShader() const { return shader; }
+        bool usesGpuLayers() const { return gpu && cartLoaded && !gpuFailed; }
 
         /* Atualiza os dados e renderiza a janela do Disassembler se estiver aberta. */
         void updateDisassembler(uint16_t pc, const std::map<uint16_t, std::string> &disassembly,
@@ -355,9 +361,7 @@ namespace R2NES::Core
         void noiseOn() { setNoise(true); }
         void dmcOn() { setDMC(true); }
 
-        /* Alterna a interpolação bilinear da textura do jogo. */
-        void setBilinearFiltering(bool enabled);
-        bool isBilinearFilteringEnabled() const { return bilinearFiltering; }
+        SDL_ScaleMode videoFilter() const;
 
         /* Funções para configurar o scanline. */
         void setScanlines(bool enabled);
@@ -450,9 +454,6 @@ namespace R2NES::Core
         /* Inicia a lógica de fechamento de ferramentas e sinaliza o unload da ROM. */
         void unload();
 
-        /* Redimensiona a janela principal multiplicando o tamanho base pelo fator informado. */
-        void windowResize(int times);
-
         /* Configura a janela para o modo Fullscreen sem bordas esticando a imagem. */
         void windowBorderlessFullscreenStretch();
 
@@ -480,13 +481,18 @@ namespace R2NES::Core
         int getRewindPrecisionLevel() const { return rewindPrecisionLevel; }
 
     private:
+        /* Redimensiona a janela principal multiplicando o tamanho base pelo fator informado. */
+        void windowResize(int times);
+
         /* Abre o navegador de ROMs renderizado pelo Dear ImGui. */
         void openFileDialog();
 
         /* Renderiza a barra principal de menus e o navegador de arquivos. */
         void renderMenu();
         void renderDisplayMenu();
-        void renderVideo(const uint32_t *pixels);
+        void setVideoFilter(SDL_ScaleMode mode);
+        R2Window::NesVideoLayout currentVideoLayout() const;
+        void renderVideo(const uint32_t *pixels, bool layers);
 
         /* Renderiza o diálogo de seleção de arquivos. */
         void renderFileDialog();
@@ -514,6 +520,7 @@ namespace R2NES::Core
 
         /* Seleciona o shader de pós-processamento usado na renderização. */
         void setShader(ShaderType shaderType);
+        bool prepareShader(ShaderType type, PPUGPU *compute, std::string &error);
 
         /* Alterna a renderização de tiles e notifica a Engine. */
         void toggleTiles()
@@ -541,6 +548,10 @@ namespace R2NES::Core
 
     private:
         void applyVSync(bool enabled);
+        bool createRenderer(const char *driver, const char *caption);
+        void applyPendingRenderer();
+        void detachGui();
+        void releaseVideo();
 
         // Declarada antes dos viewers para que SDL_Quit execute após sua destruição.
         struct SDLSession
@@ -554,6 +565,11 @@ namespace R2NES::Core
         FullscreenController fullscreenResolution;
         std::function<void()> displayTransitionCallback;
         SDL_Renderer *renderer = nullptr;
+        std::string pendingRenderer;
+        bool rendererFailed = false;
+        std::unique_ptr<PPUGPU> gpu;
+        std::string cpuRenderer;
+        bool gpuFailed = false;
         SDL_Texture *texture = nullptr;
         SDL_Texture *shaderTexture = nullptr;
         int shaderTextureWidth = 0, shaderTextureHeight = 0;
@@ -581,10 +597,9 @@ namespace R2NES::Core
         std::filesystem::path fileDialogDirectory;
         int width, height, scale;
 
-        std::string title = "R2NESV2 - build 1.5.0";
         std::string romFile = "";
 
-        bool bilinearFiltering = false;
+        bool integerScaling = configManager.getValue("integer_scaling") == "1";
 
         // Valores Default Scanlines
         bool scanlines = false;

@@ -1,6 +1,9 @@
 #include "Window.h"
+#include "WindowShortcuts.h"
+#include "RenderBackends.h"
 #include "ScopedImGuiContext.h"
 #include "NtscShaderPipeline.h"
+#include "PPUGPU.h"
 #include <iostream>
 #include <algorithm>
 #include <cctype>
@@ -61,54 +64,20 @@ namespace R2NES::Core
             closed = true;
             return;
         }
-        window = SDL_CreateWindow(
-            title.c_str(),
-            w * scale, h * scale,
-            0);
-
-        if (!window)
-        {
-            std::cerr << "Window could not be created! SDL_Error: " << SDL_GetError() << std::endl;
-            closed = true;
-            return;
-        }
-
-        renderer = SDL_CreateRenderer(window, nullptr);
-        if (!renderer)
-        {
-            std::cerr << "Renderer could not be created: " << SDL_GetError() << std::endl;
-            closed = true;
-            return;
-        }
-        applyVSync(vsyncEnabled);
-
-        // Garante que o fundo da janela principal também comece preto
-        SDL_SetRenderDrawColor(renderer, 0x00, 0x00, 0x00, 0xFF);
-
-        // Criamos a textura no formato ARGB8888 para bater com o frameBuffer da PPU
-        texture = SDL_CreateTexture(
-            renderer,
-            SDL_PIXELFORMAT_ARGB8888,
-            SDL_TEXTUREACCESS_STREAMING,
-            w, h);
-        if (!texture)
-        {
-            std::cerr << "Texture could not be created: " << SDL_GetError() << std::endl;
-            closed = true;
-            return;
-        }
-        SDL_SetTextureScaleMode(texture, bilinearFiltering ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
-
-        // Setup Dear ImGui context
         IMGUI_CHECKVERSION();
         imguiContext = ImGui::CreateContext();
         ImGui::SetCurrentContext(imguiContext);
-        if (!ImGui_ImplSDL3_InitForSDLRenderer(window, renderer) || !ImGui_ImplSDLRenderer3_Init(renderer))
+        const char *driver = initialRenderer(configManager.getValue("renderer"));
+        if (!createRenderer(driver, title.c_str()))
         {
-            std::cerr << "ImGui could not initialize: " << SDL_GetError() << std::endl;
-            closed = true;
-            return;
+            std::cerr << "Renderer unavailable: " << SDL_GetError() << std::endl;
+            rendererFailed = true;
+            if (!createRenderer("software", title.c_str()))
+            {
+                std::cerr << "Software renderer unavailable: " << SDL_GetError() << std::endl;
+                closed = true;
+                return;
+            }
         }
 
         // Redimensiona a janela para 3x por padrão.
@@ -134,17 +103,10 @@ namespace R2NES::Core
         if (imguiContext)
         {
             ImGui::SetCurrentContext(imguiContext);
-            if (ImGui::GetIO().BackendRendererUserData)
-                ImGui_ImplSDLRenderer3_Shutdown();
-            if (ImGui::GetIO().BackendPlatformUserData)
-                ImGui_ImplSDL3_Shutdown();
+            detachGui();
             ImGui::DestroyContext(imguiContext);
         }
-
-        SDL_DestroyTexture(shaderTexture);
-        SDL_DestroyTexture(texture);
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(window);
+        releaseVideo();
     }
 
     void Window::setKeyboardMappingCallback(std::function<void(const R2Keyboard::Mapping &)> callback)
@@ -222,6 +184,11 @@ namespace R2NES::Core
                 else if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
                     menuPauseSuspendedUntilClose = false;
             }
+
+            if (handleWindowShortcut(e, SDL_GetWindowID(window), [this]
+                                     { openFileDialog(); }, [this](int factor)
+                                     { windowResize(factor); }))
+                continue;
 
             if (e.type == SDL_EVENT_KEY_DOWN && e.key.windowID == SDL_GetWindowID(window) && !e.key.repeat &&
                 ((e.key.key == SDLK_F && (e.key.mod & SDL_KMOD_CTRL) && !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI))) ||
@@ -322,42 +289,10 @@ namespace R2NES::Core
                 getEventWindowID(&e) == SDL_GetWindowID(window))
             {
                 float mouseX, mouseY;
-                mouseState.leftButton = (SDL_GetMouseState(&mouseX, &mouseY) & SDL_BUTTON_LMASK) != 0;
-
-                int winW, winH;
-                SDL_GetWindowSize(window, &winW, &winH);
-
-                if (currentDisplayMode == DisplayMode::FULLSCREEN_ASPECT_8_7)
-                {
-                    // Remove as barras laterais/superiores antes de mapear o mouse para 256x240.
-                    double target_aspect = 8.0 / 7.0;
-                    int renderW, renderH, offsetX, offsetY;
-                    if ((double)winW / winH > target_aspect)
-                    {
-                        renderH = winH;
-                        renderW = (int)(winH * target_aspect);
-                    }
-                    else
-                    {
-                        renderW = winW;
-                        renderH = (int)(winW / target_aspect);
-                    }
-                    offsetX = (winW - renderW) / 2;
-                    offsetY = (winH - renderH) / 2;
-
-                    mouseState.x = (int)((float)(mouseX - offsetX) * 256.0f / (float)renderW);
-                    mouseState.y = (int)((float)(mouseY - offsetY) * 240.0f / (float)renderH);
-                }
-                else
-                {
-                    // Em janela ou fullscreen esticado, a escala usa toda a área exibida.
-                    mouseState.x = (int)((float)mouseX * 256.0f / (float)winW);
-                    mouseState.y = (int)((float)mouseY * 240.0f / (float)winH);
-                }
-
-                // Garante que os valores não saiam do range do NES (Clamping)
-                mouseState.x = std::max(0, std::min(255, mouseState.x));
-                mouseState.y = std::max(0, std::min(239, mouseState.y));
+                const bool pressed = (SDL_GetMouseState(&mouseX, &mouseY) & SDL_BUTTON_LMASK) != 0;
+                float renderX, renderY;
+                if (SDL_RenderCoordinatesFromWindow(renderer, mouseX, mouseY, &renderX, &renderY))
+                    mouseState = currentVideoLayout().mapMouse(renderX, renderY, pressed);
             }
 
             if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) &&
@@ -422,38 +357,46 @@ namespace R2NES::Core
     }
 
     // Armazena o efeito de pós-processamento escolhido pelo menu.
+    bool Window::prepareShader(ShaderType shader, PPUGPU *compute, std::string &error)
+    {
+        if (shader == ShaderType::NONE)
+            return !compute || compute->setShader({}, error);
+        const char *base = SDL_GetBasePath();
+        const char *presetName = shader == ShaderType::HQ2       ? "shaders/hqx/hq2x-visual.cgp"
+                                 : shader == ShaderType::SCALEFX ? "shaders/scalefx/scalefx-visual.cgp"
+                                 : shader == ShaderType::CRT     ? "shaders/crt/crt-lottes.cgp"
+                                 : shader == ShaderType::CRT3D   ? "shaders/crt/crt-hyllian-3d-nes.cgp"
+                                                                 : "shaders/ntsc/ntsc-256px-gauss-scanline.cgp";
+        const auto preset = std::filesystem::path(base ? base : "") / presetName;
+        if (compute)
+            return compute->setShader(preset, error);
+        auto &selected = shader == ShaderType::HQ2       ? hq2Shader
+                         : shader == ShaderType::SCALEFX ? scaleFxShader
+                         : shader == ShaderType::CRT     ? crtShader
+                         : shader == ShaderType::CRT3D   ? crt3dShader
+                                                         : ntscShader;
+        if (!selected)
+        {
+            auto candidate = std::make_unique<NtscShaderPipeline>();
+            if (!candidate->initialize(preset, error))
+                return false;
+            selected = std::move(candidate);
+        }
+        return true;
+    }
+
     void Window::setShader(ShaderType shader)
     {
-        if (shader == ShaderType::SCANLINES || shader == ShaderType::HQ2 || shader == ShaderType::SCALEFX || shader == ShaderType::CRT || shader == ShaderType::CRT3D)
+        std::string error;
+        if (!prepareShader(shader, gpu.get(), error))
         {
-            auto &selected = shader == ShaderType::HQ2       ? hq2Shader
-                             : shader == ShaderType::SCALEFX ? scaleFxShader
-                             : shader == ShaderType::CRT     ? crtShader
-                             : shader == ShaderType::CRT3D   ? crt3dShader
-                                                             : ntscShader;
-            if (!selected)
-            {
-                auto candidate = std::make_unique<NtscShaderPipeline>();
-                std::string error;
-                const char *base = SDL_GetBasePath();
-                const char *presetName = shader == ShaderType::HQ2       ? "shaders/hqx/hq2x-visual.cgp"
-                                         : shader == ShaderType::SCALEFX ? "shaders/scalefx/scalefx-visual.cgp"
-                                         : shader == ShaderType::CRT     ? "shaders/crt/crt-lottes.cgp"
-                                         : shader == ShaderType::CRT3D   ? "shaders/crt/crt-hyllian-3d-nes.cgp"
-                                                                         : "shaders/ntsc/ntsc-256px-gauss-scanline.cgp";
-                const char *effectName = shader == ShaderType::HQ2       ? "HQ2"
-                                         : shader == ShaderType::SCALEFX ? "ScaleFX"
-                                         : shader == ShaderType::CRT     ? "CRT 3D"
-                                         : shader == ShaderType::CRT3D   ? "CRT"
-                                                                         : "Gauss Scanlines";
-                const auto preset = std::filesystem::path(base ? base : "") / presetName;
-                if (!candidate->initialize(preset, error))
-                {
-                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, effectName, error.c_str(), window);
-                    return;
-                }
-                selected = std::move(candidate);
-            }
+            const char *effectName = shader == ShaderType::HQ2       ? "HQ2"
+                                     : shader == ShaderType::SCALEFX ? "ScaleFX"
+                                     : shader == ShaderType::CRT     ? "CRT 3D"
+                                     : shader == ShaderType::CRT3D   ? "CRT"
+                                                                     : "Gauss Scanlines";
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, effectName, error.c_str(), window);
+            return;
         }
         this->shader = shader;
     }
@@ -567,7 +510,7 @@ namespace R2NES::Core
         {
             if (ImGui::BeginMenu("File"))
             {
-                if (ImGui::MenuItem("Open ROM..."))
+                if (ImGui::MenuItem("Open ROM...", "Ctrl+O"))
                     openFileDialog();
                 if (ImGui::MenuItem("Reset", "F12", false, cartLoaded))
                     reset();
@@ -680,6 +623,63 @@ namespace R2NES::Core
                 ImGui::EndMenu();
             }
 
+            if (ImGui::BeginMenu("Hacks"))
+            {
+                if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", fastForwardEnabled))
+                    setFastForward(!fastForwardEnabled);
+                if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", rewindEnabled))
+                    setRewind(!rewindEnabled);
+                if (ImGui::BeginMenu("Rewind Level", rewindEnabled))
+                {
+                    const char *levels[] = {"Light", "Normal", "Precise"};
+                    for (int level = 0; level < 3; ++level)
+                        if (ImGui::MenuItem(levels[level], nullptr, rewindPrecisionLevel == level))
+                            setRewindPrecision(level);
+                    ImGui::EndMenu();
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, unlimitedSprites))
+                    setUnlimitedSprites(!unlimitedSprites);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Enable CPU Overclock", nullptr, cpuOverclockEnabled))
+                    setCPUOverclock(!cpuOverclockEnabled);
+                ImGui::BeginDisabled(!cpuOverclockEnabled);
+                ImGui::SetNextItemWidth(150.0f);
+                if (ImGui::SliderFloat("CPU Multiplier", &cpuMultiplier, 1.0f, 2.0f, "%.2fx") && cpuOverclockCallback)
+                    cpuOverclockCallback(cpuOverclockEnabled, cpuMultiplier);
+                ImGui::EndDisabled();
+                ImGui::EndMenu();
+            }
+
+            if (ImGui::BeginMenu("Cheats"))
+            {
+                const auto state = cheatMenuCallback ? cheatMenuCallback() : CheatMenuState{};
+                const bool available = cartLoaded && state.available;
+                const bool enabled = available && state.enabled;
+                if (ImGui::MenuItem("Enable Cheats", nullptr, enabled, available && static_cast<bool>(cheatsEnabledCallback)))
+                {
+                    cheatsEnabledCallback(!enabled);
+                }
+                if (ImGui::BeginMenu("Cheat List", enabled))
+                {
+                    const auto &entries = state.entries;
+                    for (size_t i = 0; i < entries.size(); ++i)
+                    {
+                        const auto &entry = entries[i];
+                        ImGui::PushID(static_cast<int>(i));
+                        // Descriptions may contain ImGui's hidden-label separator.
+                        const auto label = entry.description + "###cheat";
+                        if (ImGui::MenuItem(label.c_str(), nullptr, entry.enabled, entry.valid && static_cast<bool>(cheatEntryEnabledCallback)))
+                        {
+                            cheatEntryEnabledCallback(i, !entry.enabled);
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
+                ImGui::EndMenu();
+            }
+
             if (ImGui::BeginMenu("Debug"))
             {
                 if (ImGui::MenuItem("Disassembler", nullptr, isDisassemblerOpen()))
@@ -728,63 +728,6 @@ namespace R2NES::Core
                 ImGui::EndMenu();
             }
 
-            if (ImGui::BeginMenu("Cheats"))
-            {
-                const auto state = cheatMenuCallback ? cheatMenuCallback() : CheatMenuState{};
-                const bool available = cartLoaded && state.available;
-                const bool enabled = available && state.enabled;
-                if (ImGui::MenuItem("Enable Cheats", nullptr, enabled, available && static_cast<bool>(cheatsEnabledCallback)))
-                {
-                    cheatsEnabledCallback(!enabled);
-                }
-                if (ImGui::BeginMenu("Cheat List", enabled))
-                {
-                    const auto &entries = state.entries;
-                    for (size_t i = 0; i < entries.size(); ++i)
-                    {
-                        const auto &entry = entries[i];
-                        ImGui::PushID(static_cast<int>(i));
-                        // Descriptions may contain ImGui's hidden-label separator.
-                        const auto label = entry.description + "###cheat";
-                        if (ImGui::MenuItem(label.c_str(), nullptr, entry.enabled, entry.valid && static_cast<bool>(cheatEntryEnabledCallback)))
-                        {
-                            cheatEntryEnabledCallback(i, !entry.enabled);
-                        }
-                        ImGui::PopID();
-                    }
-                    ImGui::EndMenu();
-                }
-                ImGui::EndMenu();
-            }
-
-            if (ImGui::BeginMenu("Hacks"))
-            {
-                if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", fastForwardEnabled))
-                    setFastForward(!fastForwardEnabled);
-                if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", rewindEnabled))
-                    setRewind(!rewindEnabled);
-                if (ImGui::BeginMenu("Rewind Level", rewindEnabled))
-                {
-                    const char *levels[] = {"Light", "Normal", "Precise"};
-                    for (int level = 0; level < 3; ++level)
-                        if (ImGui::MenuItem(levels[level], nullptr, rewindPrecisionLevel == level))
-                            setRewindPrecision(level);
-                    ImGui::EndMenu();
-                }
-                ImGui::Separator();
-                if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, unlimitedSprites))
-                    setUnlimitedSprites(!unlimitedSprites);
-                ImGui::Separator();
-                if (ImGui::MenuItem("Enable CPU Overclock", nullptr, cpuOverclockEnabled))
-                    setCPUOverclock(!cpuOverclockEnabled);
-                ImGui::BeginDisabled(!cpuOverclockEnabled);
-                ImGui::SetNextItemWidth(150.0f);
-                if (ImGui::SliderFloat("CPU Multiplier", &cpuMultiplier, 1.0f, 2.0f, "%.2fx") && cpuOverclockCallback)
-                    cpuOverclockCallback(cpuOverclockEnabled, cpuMultiplier);
-                ImGui::EndDisabled();
-                ImGui::EndMenu();
-            }
-
             if (ImGui::BeginMenu("About"))
             {
                 openAbout = ImGui::MenuItem("About R2NES");
@@ -800,9 +743,11 @@ namespace R2NES::Core
         if (ImGui::BeginPopupModal("About R2NES", &aboutVisible, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         {
             ImGui::TextUnformatted("Software livre e aberto para a comunidade.");
-            ImGui::TextUnformatted("Ver licen\xC3\xA7" "a de uso.");
+            ImGui::TextUnformatted("Ver licen\xC3\xA7"
+                                   "a de uso.");
             ImGui::Spacing();
-            ImGui::TextUnformatted("Vers\xC3\xA3" "o: " R2_APP_VERSION " - Data: 15/11/2026");
+            ImGui::TextUnformatted("Vers\xC3\xA3"
+                                   "o: " R2_APP_VERSION " - Data: 15/11/2026");
             ImGui::EndPopup();
         }
 
@@ -1187,12 +1132,24 @@ namespace R2NES::Core
     // A troca direta evita destruir texturas e o backend ImGui a cada atalho.
     void Window::applyVSync(bool enabled)
     {
-        if (renderer && rendererVsyncEnabled == enabled)
+        if (renderer && rendererVsyncEnabled == enabled && !(gpu && !enabled))
             return;
 
         if (renderer && SDL_SetRenderVSync(renderer, enabled ? 1 : 0))
         {
             rendererVsyncEnabled = enabled;
+#ifdef _WIN32
+            // No DXGI, MAILBOX pode bloquear o avanço rápido. Restaure-o
+            // ao soltar Tab mesmo quando o usuário já estava sem VSync.
+            if (gpu && !enabled)
+            {
+                auto *device = SDL_GetGPURendererDevice(renderer);
+                const auto mode = vsyncSuppressed ? SDL_GPU_PRESENTMODE_IMMEDIATE : SDL_GPU_PRESENTMODE_MAILBOX;
+                if (device && SDL_WindowSupportsGPUPresentMode(device, window, mode) &&
+                    !SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+                    SDL_Log("PPUGPU: %s", SDL_GetError());
+            }
+#endif
             return;
         }
 
@@ -1287,19 +1244,18 @@ namespace R2NES::Core
         this->setWindowBorderlessFullscreen(DisplayMode::FULLSCREEN_ASPECT_8_7);
     }
 
-    // Altera a interpolação na própria textura, sem recriar o renderer.
-    void Window::setBilinearFiltering(bool enabled)
+    SDL_ScaleMode Window::videoFilter() const
     {
-        if (!texture || bilinearFiltering == enabled)
-            return;
+        SDL_ScaleMode mode = SDL_SCALEMODE_INVALID;
+        if (texture)
+            SDL_GetTextureScaleMode(texture, &mode);
+        return mode;
+    }
 
-        if (!SDL_SetTextureScaleMode(texture, enabled ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST))
-        {
+    void Window::setVideoFilter(SDL_ScaleMode mode)
+    {
+        if (!SDL_SetTextureScaleMode(texture, mode))
             std::cerr << "Window: Could not set texture filtering: " << SDL_GetError() << std::endl;
-            return;
-        }
-
-        bilinearFiltering = enabled;
     }
 
     // Atualiza a ativação do filtro de scanlines.
@@ -1335,8 +1291,19 @@ namespace R2NES::Core
     // Compõe o quadro da PPU, aplica pós-processamento e o apresenta pela SDL.
     void Window::render(const uint32_t *pixels, float fps)
     {
+        if (prepareFrame(fps))
+            presentFrame(pixels);
+    }
+
+    bool Window::prepareFrame(float fps)
+    {
         if (closed || !renderer || !texture)
-            return;
+            return false;
+
+        ImGui::SetCurrentContext(imguiContext);
+        applyPendingRenderer();
+        if (closed)
+            return false;
 
         // Atualiza o título da janela com o FPS
         static float lastFps = -1.0f;
@@ -1349,7 +1316,7 @@ namespace R2NES::Core
             cartLoaded != lastCartLoaded || romFile != lastRomFile)
         {
             char titleBuffer[512];
-            std::snprintf(titleBuffer, sizeof(titleBuffer), "%s | FPS: %.2f", title.c_str(),
+            std::snprintf(titleBuffer, sizeof(titleBuffer), "R2NESV2 - build " R2_APP_VERSION " | FPS: %.2f",
                           paused ? 0.0f : fps);
             std::string displayTitle = titleBuffer;
             if (cartLoaded)
@@ -1366,18 +1333,18 @@ namespace R2NES::Core
             lastRomFile = romFile;
         }
 
-        renderVideo(pixels);
-
         if (imguiContext)
         {
-            ImGui::SetCurrentContext(imguiContext);
             ImGui_ImplSDLRenderer3_NewFrame();
             ImGui_ImplSDL3_NewFrame();
             ImGui::NewFrame();
 
             renderMenu();
             if (closed)
-                return;
+            {
+                ImGui::EndFrame();
+                return false;
+            }
 
             if (paused && currentDisplayMode != DisplayMode::WINDOWED)
             {
@@ -1389,9 +1356,16 @@ namespace R2NES::Core
             }
 
             ImGui::Render();
-            ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         }
+        return true;
+    }
 
+    // Não consulta o NES nem dispara callbacks durante o processamento do próximo quadro.
+    void Window::presentFrame(const uint32_t *pixels, bool layers)
+    {
+        renderVideo(pixels, layers);
+        if (imguiContext)
+            ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
     }
 }
