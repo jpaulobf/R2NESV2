@@ -36,6 +36,8 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <type_traits>
+#include <utility>
 #include <zlib.h>
 
 namespace R2NES::Core
@@ -75,6 +77,33 @@ namespace R2NES::Core
     void Cartridge::clearIrqFlag()
     {
         pMapper->clearIrqFlag();
+    }
+
+    template <class T, class... Args>
+    void Cartridge::createMapper(Args &&...args)
+    {
+        auto mapper = std::make_shared<T>(std::forward<Args>(args)...);
+        // Apenas janelas de ROM sem efeitos na leitura. Derivados do MMC3
+        // podem alterar o banco externo e continuam usando cpuMapRead.
+        if constexpr (std::is_same_v<T, Mapper004>)
+            directPrg = mapper->directPrgBanks();
+        else if constexpr (std::is_same_v<T, Mapper000> || std::is_same_v<T, Mapper003>)
+        {
+            static constexpr std::array<uint32_t, 4> mirrored{0, 1, 0, 1};
+            static constexpr std::array<uint32_t, 4> linear{0, 1, 2, 3};
+            directPrg = prgBanks == 1 ? &mirrored : prgBanks == 2 ? &linear
+                                                                  : nullptr;
+        }
+        else
+            directPrg = nullptr;
+        pMapper = std::move(mapper);
+
+        // Um método herdado sem sobrescrita conserva o tipo de ponteiro a
+        // membro de Mapper. Evite despachar essas notificações vazias por ciclo.
+        observesCpuReads = !std::is_same_v<decltype(&T::onCpuRead), decltype(&Mapper::onCpuRead)>;
+        observesPpuReads = !std::is_same_v<decltype(&T::onPpuRead), decltype(&Mapper::onPpuRead)>;
+        observesBackgroundTiles = !std::is_same_v<decltype(&T::onPpuBackgroundTile), decltype(&Mapper::onPpuBackgroundTile)>;
+        usesPpuReadContext = !std::is_same_v<decltype(&T::setPpuReadContext), decltype(&Mapper::setPpuReadContext)>;
     }
 
     bool Cartridge::loadFromBuffer(const std::vector<uint8_t> &buffer)
@@ -588,10 +617,10 @@ namespace R2NES::Core
         switch (mapperID)
         {
         case 0:
-            pMapper = std::make_shared<Mapper000>(prgBanks, chrBanks);
+            createMapper<Mapper000>(prgBanks, chrBanks);
             break;
         case 1:
-            pMapper = std::make_shared<Mapper001>(prgBanks, chrBanks, mmc1Config);
+            createMapper<Mapper001>(prgBanks, chrBanks, mmc1Config);
             if (header.mapper1 & 4)
             {
                 for (uint16_t index = 0; index < 512; ++index)
@@ -599,10 +628,10 @@ namespace R2NES::Core
             }
             break;
         case 2:
-            pMapper = std::make_shared<Mapper002>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper002>(prgBanks, chrBanks, mirror);
             break;
         case 3:
-            pMapper = std::make_shared<Mapper003>(prgBanks, chrBanks, mirror, mapper3RamSize);
+            createMapper<Mapper003>(prgBanks, chrBanks, mirror, mapper3RamSize);
             if (header.mapper1 & 4)
             {
                 for (uint16_t index = 0; index < 512; ++index)
@@ -610,102 +639,102 @@ namespace R2NES::Core
             }
             break;
         case 4:
-            pMapper = std::make_shared<Mapper004>(prgBanks, chrBanks, mirror, mmc3Config);
+            createMapper<Mapper004>(prgBanks, chrBanks, mirror, mmc3Config);
             if (header.mapper1 & 4)
                 std::static_pointer_cast<Mapper004>(pMapper)->loadTrainer(buffer.data() + sizeof(Header));
             break;
         case 5:
-            pMapper = std::make_shared<Mapper005>(prgBanks, chrBanks, mmc5Config);
+            createMapper<Mapper005>(prgBanks, chrBanks, mmc5Config);
             if (header.mapper1 & 4)
                 std::static_pointer_cast<Mapper005>(pMapper)->loadTrainer(buffer.data() + sizeof(Header));
             break;
         case 7:
-            pMapper = std::make_shared<Mapper007>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper007>(prgBanks, chrBanks, mirror);
             break;
         case 9:
-            pMapper = std::make_shared<Mapper009>(prgBanks, chrBanks, mirror, mmc2Config);
+            createMapper<Mapper009>(prgBanks, chrBanks, mirror, mmc2Config);
             break;
         case 11:
-            pMapper = std::make_shared<Mapper011>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper011>(prgBanks, chrBanks, mirror);
             break;
         case 23:
-            pMapper = std::make_shared<Mapper023>(prgBanks, chrBanks, mirror, submapper,
-                                                  static_cast<uint16_t>(isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : 8192),
-                                                  isNes2Header ? mmc1Config.prgNvRamSize != 0 : (header.mapper1 & 2) != 0);
+            createMapper<Mapper023>(prgBanks, chrBanks, mirror, submapper,
+                                    static_cast<uint16_t>(isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : 8192),
+                                    isNes2Header ? mmc1Config.prgNvRamSize != 0 : (header.mapper1 & 2) != 0);
             break;
         case 27:
             // World Hero's VRC4 wiring connects CPU A0/A1 directly.
-            pMapper = std::make_shared<Mapper023>(prgBanks, chrBanks, mirror, 1,
-                                                  static_cast<uint16_t>(isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : 8192),
-                                                  isNes2Header ? mmc1Config.prgNvRamSize != 0 : (header.mapper1 & 2) != 0);
+            createMapper<Mapper023>(prgBanks, chrBanks, mirror, 1,
+                                    static_cast<uint16_t>(isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : 8192),
+                                    isNes2Header ? mmc1Config.prgNvRamSize != 0 : (header.mapper1 & 2) != 0);
             break;
         case 40:
-            pMapper = std::make_shared<Mapper040>(prgBanks, chrBanks);
+            createMapper<Mapper040>(prgBanks, chrBanks);
             break;
         case 66:
-            pMapper = std::make_shared<Mapper066>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper066>(prgBanks, chrBanks, mirror);
             break;
         case 69:
-            pMapper = std::make_shared<Mapper069>(prgBanks, chrBanks,
-                                                  mmc1Config.prgRamSize || mmc1Config.prgNvRamSize,
-                                                  mmc1Config.prgNvRamSize != 0, mirror);
+            createMapper<Mapper069>(prgBanks, chrBanks,
+                                    mmc1Config.prgRamSize || mmc1Config.prgNvRamSize,
+                                    mmc1Config.prgNvRamSize != 0, mirror);
             break;
         case 71:
-            pMapper = std::make_shared<Mapper071>(
+            createMapper<Mapper071>(
                 prgBanks, chrBanks, mirror,
                 isNes2Header ? header.prg_ram_size >> 4 : 0, !isNes2Header);
             break;
         case 90:
-            pMapper = std::make_shared<Mapper090>(prgBanks, chrBanks);
+            createMapper<Mapper090>(prgBanks, chrBanks);
             break;
         case 52:
         {
             const uint32_t ram = isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : 8192;
-            pMapper = std::make_shared<Mapper052>(prgBanks, chrBanks, mirror, ram, (header.mapper1 & 2) != 0);
+            createMapper<Mapper052>(prgBanks, chrBanks, mirror, ram, (header.mapper1 & 2) != 0);
             break;
         }
         case 91:
-            pMapper = std::make_shared<Mapper091>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper091>(prgBanks, chrBanks, mirror);
             break;
         case 210:
         {
             const uint32_t ram = isNes2Header ? mmc1Config.prgRamSize + mmc1Config.prgNvRamSize : ((header.mapper1 & 2) ? 8192 : 0);
             const bool variant175 = submapper == 1 || (submapper == 0 && ram != 0);
-            pMapper = std::make_shared<Mapper210>(prgBanks, chrBanks, mirror, variant175, ram, (header.mapper1 & 2) != 0);
+            createMapper<Mapper210>(prgBanks, chrBanks, mirror, variant175, ram, (header.mapper1 & 2) != 0);
             break;
         }
         case 211:
-            pMapper = std::make_shared<Mapper211>(prgBanks, chrBanks);
+            createMapper<Mapper211>(prgBanks, chrBanks);
             break;
         case 83:
-            pMapper = std::make_shared<Mapper083>(prgBanks, chrBanks, isNes2Header ? submapper == 1 : chrBanks > 32, mirror);
+            createMapper<Mapper083>(prgBanks, chrBanks, isNes2Header ? submapper == 1 : chrBanks > 32, mirror);
             break;
         case 79:
-            pMapper = std::make_shared<Mapper079>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper079>(prgBanks, chrBanks, mirror);
             break;
         case 147:
-            pMapper = std::make_shared<Mapper147>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper147>(prgBanks, chrBanks, mirror);
             break;
         case 150:
-            pMapper = std::make_shared<Mapper150>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper150>(prgBanks, chrBanks, mirror);
             break;
         case 187:
-            pMapper = std::make_shared<Mapper187>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper187>(prgBanks, chrBanks, mirror);
             break;
         case 189:
-            pMapper = std::make_shared<Mapper189>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper189>(prgBanks, chrBanks, mirror);
             break;
         case 212:
-            pMapper = std::make_shared<Mapper212>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper212>(prgBanks, chrBanks, mirror);
             break;
         case 51:
-            pMapper = std::make_shared<Mapper051>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper051>(prgBanks, chrBanks, mirror);
             break;
         case 58:
-            pMapper = std::make_shared<Mapper058>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper058>(prgBanks, chrBanks, mirror);
             break;
         case 202:
-            pMapper = std::make_shared<Mapper202>(prgBanks, chrBanks, mirror);
+            createMapper<Mapper202>(prgBanks, chrBanks, mirror);
             break;
         default:
             std::cerr << "Error: Mapper " << (int)mapperID << " is not supported yet."
@@ -716,13 +745,7 @@ namespace R2NES::Core
         return true;
     }
 
-    void Cartridge::cpuReadOccurred(uint16_t addr, uint8_t data)
-    {
-        if (pMapper)
-            pMapper->onCpuRead(addr, data);
-    }
-
-    bool Cartridge::cpuRead(uint16_t addr, uint8_t &data, bool readOnly) const
+    bool Cartridge::readMappedCpu(uint16_t addr, uint8_t &data, bool readOnly) const
     {
         uint32_t mapped_addr = 0;
         if (pMapper && (readOnly ? pMapper->cpuMapPeek(addr, mapped_addr, data)
@@ -782,9 +805,11 @@ namespace R2NES::Core
         uint32_t mapped_addr = 0;
         if (!pMapper)
             return false;
-        pMapper->setPpuReadContext(context);
+        if (usesPpuReadContext)
+            pMapper->setPpuReadContext(context);
         const bool handled = pMapper->ppuMapRead(addr, mapped_addr, data, systemClockCounter);
-        pMapper->setPpuReadContext(PpuReadContext::Cpu);
+        if (usesPpuReadContext)
+            pMapper->setPpuReadContext(PpuReadContext::Cpu);
         if (handled)
         {
             if (mapped_addr == 0xFFFFFFFF)
@@ -799,10 +824,11 @@ namespace R2NES::Core
         return false;
     }
 
-    bool Cartridge::ppuPeek(uint16_t addr, uint8_t &data, uint32_t systemClockCounter) const
+    bool Cartridge::ppuPeek(uint16_t addr, uint8_t &data, uint32_t systemClockCounter,
+                            PpuReadContext context) const
     {
         uint32_t mapped_addr = 0;
-        if (!pMapper || !pMapper->ppuMapPeek(addr, mapped_addr, data, systemClockCounter))
+        if (!pMapper || !pMapper->ppuMapPeek(addr, mapped_addr, data, systemClockCounter, context))
             return false;
         if (mapped_addr == 0xFFFFFFFF)
             return true;
@@ -815,18 +841,6 @@ namespace R2NES::Core
     bool Cartridge::ppuReadSprite(uint16_t addr, uint8_t &data, uint32_t systemClockCounter) const
     {
         return ppuRead(addr, data, systemClockCounter, PpuReadContext::Sprite);
-    }
-
-    void Cartridge::ppuAddressUpdated(uint16_t addr, uint32_t systemClockCounter)
-    {
-        if (pMapper)
-            pMapper->onPpuAddress(addr, systemClockCounter);
-    }
-
-    void Cartridge::ppuReadOccurred(uint16_t addr)
-    {
-        if (pMapper)
-            pMapper->onPpuRead(addr);
     }
 
     void Cartridge::ppuScanlineStart()
