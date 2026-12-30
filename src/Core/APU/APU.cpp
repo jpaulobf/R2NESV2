@@ -921,10 +921,8 @@ namespace R2NES::Core
         const float tndOut = tndDenominator > 0.0f
                                  ? 159.79f / (1.0f / tndDenominator + 100.0f)
                                  : 0.0f;
-        // A sa�da do cartucho � somada antes dos filtros e do resampling.
-        const float expansion = bus && bus->cart && bus->cart->getMapper()
-                                    ? bus->cart->getMapper()->expansionAudio() * 0.30f
-                                    : 0.0f;
+        // A saída do cartucho é somada antes dos filtros e do resampling.
+        const float expansion = bus && bus->cart ? bus->cart->expansionAudio() * 0.30f : 0.0f;
         return pulseOut + tndOut + expansion;
     }
 
