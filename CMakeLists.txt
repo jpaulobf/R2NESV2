@@ -8,7 +8,7 @@ set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_INCLUDES OFF CACHE BOOL "" FORCE)
 set(CMAKE_C_USE_RESPONSE_FILE_FOR_OBJECTS OFF CACHE BOOL "" FORCE)
 set(CMAKE_CXX_USE_RESPONSE_FILE_FOR_OBJECTS OFF CACHE BOOL "" FORCE)
 
-project(R2NESV2 VERSION 1.6.0 LANGUAGES C CXX)
+project(R2NESV2 VERSION 1.7.0 LANGUAGES C CXX)
 option(R2NES_WINDOWS_GUI_SUBSYSTEM "Build the Windows application without a console" OFF)
 set_source_files_properties(src/Window/Window.cpp tests/SDL3IntegrationTests.cpp
   PROPERTIES COMPILE_DEFINITIONS "R2_APP_VERSION=\"${PROJECT_VERSION}\"")
@@ -225,16 +225,24 @@ if(BUILD_TESTING)
   add_core_test(mapper071-tests tests/Mapper071Tests.cpp mapper071 "${CMAKE_CURRENT_BINARY_DIR}/mapper071-test-roms")
   add_core_test(mapper189-tests tests/Mapper189Tests.cpp mapper189 "${CMAKE_CURRENT_BINARY_DIR}/mapper189-test-roms")
   add_core_test(ppu-raster-tests tests/PPURasterTests.cpp ppu-raster)
+  add_core_test(zapper-tests tests/ZapperTests.cpp zapper)
   add_core_test(ppu-decay-tests tests/PPUDecayTests.cpp ppu-decay)
   add_core_test(ppu-sprite-overflow-tests tests/PPUSpriteOverflowTests.cpp ppu-sprite-overflow)
   add_core_test(cpu-cycle-tests tests/CPUCycleTests.cpp cpu-cycle "${CMAKE_CURRENT_BINARY_DIR}/cpu-cycle-test-roms")
   add_core_test(cpu-bus-tests tests/CpuBusTests.cpp cpu-bus)
   add_core_test(oam-dma-register-tests tests/OamDmaRegisterTests.cpp oam-dma-register)
   add_core_test(cpu-interrupt-tests tests/CPUInterruptTests.cpp cpu-interrupt "${CMAKE_CURRENT_BINARY_DIR}/cpu-interrupt-test-data")
-  # Diagnóstico manual: a ROM externa não é distribuída nem exigida pelo CTest.
   add_executable(accuracycoin-runner tests/AccuracyCoinRunner.cpp)
   target_include_directories(accuracycoin-runner PRIVATE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
   target_link_libraries(accuracycoin-runner PRIVATE r2nes_host zlibstatic)
+  # The external ROM is optional. When available, require the full score.
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms/AccuracyCoin.nes")
+    add_test(NAME accuracycoin COMMAND accuracycoin-runner
+      "${CMAKE_CURRENT_SOURCE_DIR}/roms/AccuracyCoin.nes"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/accuracycoin-baseline.tsv")
+    set_tests_properties(accuracycoin PROPERTIES PASS_REGULAR_EXPRESSION "PASS 147/147")
+  endif()
+
   add_core_test(cheat-tests tests/CheatTests.cpp cheats "${CMAKE_CURRENT_BINARY_DIR}/cheat-test-roms" "${CMAKE_CURRENT_SOURCE_DIR}/cheats/ED2465BE.cht")
   add_core_test(battery-tests tests/BatteryMapperTests.cpp battery "${CMAKE_CURRENT_BINARY_DIR}/battery-test-roms")
   add_core_test(mapper005-tests tests/Mapper005Tests.cpp mapper005 "${CMAKE_CURRENT_BINARY_DIR}/mapper005-test-roms")
@@ -257,4 +265,16 @@ if(BUILD_TESTING)
   endforeach()
   add_core_test(mapper003-tests tests/Mapper003Tests.cpp mapper003 "${CMAKE_CURRENT_BINARY_DIR}/mapper003-test-roms")
   add_core_test(mapper001-tests tests/Mapper001Tests.cpp mapper001 "${CMAKE_CURRENT_BINARY_DIR}/mapper001-test-roms")
+endif()
+
+# The sampler reads the x64 instruction pointer from CONTEXT.
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+  add_executable(frame-benchmark EXCLUDE_FROM_ALL tests/FrameBenchmark.cpp)
+  target_link_libraries(frame-benchmark PRIVATE r2nes_host)
+  if(R2NES_BUILD_GUI)
+    target_sources(frame-benchmark PRIVATE src/Window/PPUGPU.cpp src/Window/GPUShaderPipeline.cpp
+      src/Window/ShaderProgram.cpp src/Window/ShaderPreset.cpp)
+    target_compile_definitions(frame-benchmark PRIVATE BENCHMARK_GPU)
+    target_link_libraries(frame-benchmark PRIVATE SDL3::SDL3-static d3dcompiler ole32 windowscodecs uuid)
+  endif()
 endif()
