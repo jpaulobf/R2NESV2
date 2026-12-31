@@ -159,7 +159,7 @@ namespace R2NES::System
         nes.reset();
 
         window.resetSaveLoadFlags();
-        window.setCartLoaded(true, nes.getBus().cart->getRomHash());
+        window.setCartLoaded(true, nes.getBus().cart->getRomHash(), nes.getBus().cart->getRegion());
         if (window.shouldAutoLoad())
         {
             const int slot = latestSlot(currentRomPath);
