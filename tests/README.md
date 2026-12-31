@@ -58,6 +58,33 @@ by the battery bit. The Famicom Wars 0.99 translation (CRC32 `324EDB22`)
 omits that bit and uses the [original cartridge's battery configuration](https://nescartdb.com/profile/view/1633/famicom-wars).
 Tests cover state restoration, invalid images, trainer loading and battery size.
 
+## Mapper 15 (K-1029 and K-1030P)
+
+`mapper015-tests` covers the [four PRG modes](https://www.nesdev.org/wiki/INES_Mapper_015),
+horizontal and vertical mirroring, CHR write protection, reset, save states and
+header validation. Synthetic iNES and NES 2.0 images exercise all 256 register
+values with power-of-two PRG sizes from 16 KiB to 1 MiB. The original boards
+have 8 KiB of CHR RAM writable only in modes 1 and 2.
+
+Legacy iNES images with a battery or trainer get 8 KiB of PRG RAM and writable
+CHR RAM in every mode. Trainers load at $7000. Only battery-backed RAM is
+exported to saves. The tests cover these layouts and truncated RAM states.
+
+| Local image | CRC32 after the iNES header | Compatibility behavior |
+| --- | --- | --- |
+| Bio Hazard | `BABE5C1C` | Allow early PPU register writes and synchronize the NMI return bank on PRG switches. |
+| Doraemon (Neokid 1.1) | `D6E3A5F9` | Use all 16 PRG banks after the trainer despite the 12-bank header. |
+| Phantasy Star 2 | `ABE469AD` | Writes to $80F9 and $80FB select mirroring while preserving the PRG bank. |
+| Pokemon Gold | `7D60E97F` | Enable volatile PRG RAM and unrestricted CHR writes despite missing flags. |
+
+Run `./build-headless/bin/mapper015-tests.exe --bio-hazard '<Bio Hazard.zip>'`
+to inject an NMI between switching from bank 1 to 0 and updating $0345.
+The interrupt must return to $8035 in bank 0. With the stale bank, the CPU
+executes a JAM opcode at $FF48 and stops at $FF49.
+
+To run the optional multicart smoke test with a local ROM or ZIP, use
+`./build-headless/bin/mapper015-tests.exe '<mapper15.nes>'`.
+
 ## Mapper 16 (Bandai FCG)
 
 `mapper016-tests` covers the [FCG and LZ93D50 register windows](https://www.nesdev.org/wiki/INES_Mapper_016/Submapper_table),
@@ -982,6 +1009,37 @@ been verified.
 
 References: [Mesen Mapper 202 implementation](https://github.com/SourMesen/Mesen2/blob/master/Core/NES/Mappers/Unlicensed/Mapper202.h),
 [NESdev Mapper 212](https://www.nesdev.org/wiki/INES_Mapper_212).
+
+## Mapper 164 (PEC-9588 / CY2000-3)
+
+`mapper164-tests` covers the [Mapper 164 registers](https://www.nesdev.org/wiki/INES_Mapper_164),
+16 and 32 KiB PRG banking, mirroring, and the 1 bpp mode that captures A0 and
+A9 on the rising edge of PPU A13. The board supports 8 KiB CHR RAM. Legacy
+iNES images default to mirrored 2 KiB work RAM and a 512-byte 93C66 EEPROM
+even when the battery flag is clear. NES 2.0 submapper 0 accepts zero, 2 or
+8 KiB of work RAM and an optional 512-byte EEPROM declared as PRG NVRAM.
+
+Only the EEPROM is exported to battery files. Tests exercise write protection,
+byte and bulk operations, sequential reads across the end of memory and a
+save state halfway through a serial write. Programming completes immediately
+without simulating the chip's busy time.
+
+Local ZIP checks reached the bedroom in Darkseed (CRC32 `0878A7EE`) and
+the playable village in Final Fantasy V (`56A0D271`). In-game saves and
+full playthroughs remain unverified.
+
+## Mapper 228 (Active Enterprises)
+
+`mapper228-tests` exercises both [documented cartridges](https://www.nesdev.org/wiki/INES_Mapper_228)
+using synthetic iNES and NES 2.0 images. Cheetah Men II uses 256 KiB PRG and
+128 KiB CHR. Action 52 uses 1536 KiB PRG and 512 KiB CHR. Its three PRG chips
+occupy slots 0, 1 and 3. Slot 2 leaves the CPU bus open. Neither board has
+expansion RAM at $4020.
+
+Tests cover every latch address and all four CHR data values, 16 and 32 KiB PRG
+modes, mirroring, CHR ROM protection, open bus, reset, state restoration and
+invalid images. A local Cheetah Men II ZIP (CRC32 `9AB274AE`) reached gameplay
+and responded to controls. Action 52 was tested with synthetic data only.
 
 # Sachen and UNIF
 
