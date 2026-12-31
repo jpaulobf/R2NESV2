@@ -44,8 +44,21 @@ namespace R2NES::Core
     {
         if (joysticks)
         {
-            joysticks->controller1.writeStrobe(controllerStrobeOutput);
-            joysticks->controller2.writeStrobe(controllerStrobeOutput);
+            auto &one = joysticks->controller1;
+            auto &two = joysticks->controller2;
+            if (controllerStrobeOutput && cart && cart->vsSystem())
+            {
+                const auto &vs = *cart->vsSystem();
+                const bool gun = joysticks->port2Device == IO::DeviceType::Zapper;
+                // Vs. Zapper serial report: 000010LT (light and trigger active high).
+                const uint8_t first = gun ? (8 | (ppu && ppu->getZapperLightSense() ? 2 : 0) | zapperTrigger)
+                                          : (vs.swapped ? two : one).vsReport(one, vs.hardware == 4);
+                one.restoreLatch(first, true);
+                two.restoreLatch((vs.swapped ? one : two).vsReport(two, vs.hardware == 4), true);
+                return;
+            }
+            one.writeStrobe(controllerStrobeOutput);
+            two.writeStrobe(controllerStrobeOutput);
         }
     }
 
@@ -212,6 +225,17 @@ namespace R2NES::Core
         {
             internalApuRead = true;
             return static_cast<uint8_t>((apu ? apu->cpuRead(addr, readOnly) : 0x00) | cpuInternalBusBit5);
+        }
+        else if ((addr == 0x4016 || addr == 0x4017) && cart && cart->vsSystem())
+        {
+            const bool second = addr == 0x4017;
+            const auto &vs = *cart->vsSystem();
+            if (!joysticks)
+                return vs.portBits(second, false, false);
+            auto &one = joysticks->controller1;
+            auto &two = joysticks->controller2;
+            return (second ? two : one).readLatched(readOnly) |
+                   vs.portBits(second, one.isPressed(IO::BUTTON_SELECT), two.isPressed(IO::BUTTON_SELECT));
         }
         // Leitura dos controles / porta 1
         else if (addr == 0x4016)

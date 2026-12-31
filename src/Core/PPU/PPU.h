@@ -11,6 +11,7 @@
 namespace R2NES::Core
 {
     class Bus;
+    struct VsSystem;
 
     class PPU
     {
@@ -65,6 +66,7 @@ namespace R2NES::Core
         VRAM &getVram();
         const std::array<uint8_t, 256> &getOamMemory() const { return oamMemory; }
         static const uint32_t *getSystemPalette();
+        const uint32_t *activePalette() const;
 
         static void setSystemPalette(PaletteType type);
 
@@ -82,6 +84,7 @@ namespace R2NES::Core
         void *cpuReadPhaseContext = nullptr;
         bool pal = false;
         Bus *bus = nullptr;
+        const VsSystem *vsSystem() const;
         VRAM vram; // Name Tables gerenciadas pela classe que você criou
 
         // Paletas internas (32 bytes)

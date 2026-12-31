@@ -33,6 +33,7 @@ namespace R2NES::Core
         joysticks.port2Device = R2NES::Core::IO::DeviceType::Gamepad;
         bus.setCartridge(nullptr);
         cartridgeLoaded = false;
+        syncRegion();
         reset();
     }
 
@@ -62,6 +63,8 @@ namespace R2NES::Core
         if (bus.cart && bus.cart->getMapper())
             bus.cart->getMapper()->reset();
 
+        if (bus.cart && bus.cart->vsSystem())
+            bus.cart->vsSystem()->reset();
         ppu.reset();
         // O mapper já está pronto; o vetor será lido pela CPU, ciclo a ciclo.
         cpu.reset();
@@ -71,13 +74,24 @@ namespace R2NES::Core
 
     void NES::setPAL(bool enabled)
     {
-        if (pal == enabled)
+        if ((bus.cart && bus.cart->vsSystem()) || preferredPal == enabled)
             return;
-        pal = enabled;
-        ppu.setPAL(enabled);
-        apu.setPAL(enabled);
+        preferredPal = enabled;
+        syncRegion();
         reset();
     }
+
+    void NES::syncRegion()
+    {
+        const bool effectivePal = preferredPal && !(bus.cart && bus.cart->vsSystem());
+        if (pal == effectivePal)
+            return;
+        pal = effectivePal;
+        palPhase = 0;
+        ppu.setPAL(pal);
+        apu.setPAL(pal);
+    }
+
     void NES::setCPUOverclock(bool enabled, float multiplier)
     {
         if (!std::isfinite(multiplier))
@@ -320,6 +334,7 @@ namespace R2NES::Core
         if (newCart && newCart->isValid())
         {
             bus.setCartridge(newCart);
+            syncRegion();
             bus.cheats.clear();
             cartridgeLoaded = true;
             std::cout << "Cartridge loaded successfully. ROM Hash: " << newCart->getRomHash() << std::endl;

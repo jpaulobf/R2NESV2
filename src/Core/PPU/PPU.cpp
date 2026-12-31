@@ -173,6 +173,17 @@ namespace R2NES::Core
     {
     }
 
+    const VsSystem *PPU::vsSystem() const
+    {
+        return bus && bus->cart ? bus->cart->vsSystem() : nullptr;
+    }
+
+    const uint32_t *PPU::activePalette() const
+    {
+        const auto *vs = vsSystem();
+        return vs ? vs->palette(ppuMask >> 5) : getSystemPalette();
+    }
+
     const uint32_t *PPU::getSystemPalette()
     {
         return VideoDot::colors.data() + paletteBank * 64;
@@ -231,7 +242,7 @@ namespace R2NES::Core
         zapperNextDot = cycle < zapperLastDot ? cycle + 1 : 0;
         // Índice já mascarado pela PPU. Usa a paleta de referência com a
         // ênfase do dot, independentemente da paleta escolhida pelo usuário.
-        const uint32_t rgb = VideoDot::colors[emphasisBank * 64 + color];
+        const uint32_t rgb = vsSystem() ? activePalette()[color] : VideoDot::colors[emphasisBank * 64 + color];
         const int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
         const int luma = (299 * r + 587 * g + 114 * b + 500) / 1000;
         if (!luma)
@@ -455,9 +466,13 @@ namespace R2NES::Core
                     cpuReadPhaseCallback(cpuReadPhaseContext);
                     data = static_cast<uint8_t>((data & 0x9F) | (ppuStatus & 0x60));
                 }
-                drivePpuIoBus(data, 0xE0);
+                const auto *vs = vsSystem();
+                if (vs && vs->ppu >= 9 && vs->ppu <= 11)
+                    drivePpuIoBus(vs->status(data), 0xFF);
+                else
+                    drivePpuIoBus(data, 0xE0);
             }
-            return data;
+            return vsSystem() ? vsSystem()->status(data) : data;
         }
 
         case 0x0004: // OAMDATA ($2004)
@@ -525,6 +540,9 @@ namespace R2NES::Core
     void PPU::cpuWrite(uint16_t addr, uint8_t data)
     {
         addr &= 0x0007; // Mapeia o intervalo $2000-$3FFF para os 8 registradores básicos
+        const auto *vs = vsSystem();
+        if (addr < 2 && vs && vs->ppu >= 8 && vs->ppu <= 12)
+            addr ^= 1;
         // Toda escrita na interface da PPU carrega seu barramento interno,
         // inclusive escritas em registradores somente de leitura.
         drivePpuIoBus(data, 0xFF);
@@ -901,7 +919,7 @@ namespace R2NES::Core
                         // Escreve no buffer de pixels na posição correta da imagem 128x128
                         uint32_t pixelX = tileX * 8 + col;
                         uint32_t pixelY = tileY * 8 + row;
-                        pixels[pixelY * 128 + pixelX] = getSystemPalette()[systemPaletteIndex];
+                        pixels[pixelY * 128 + pixelX] = activePalette()[systemPaletteIndex];
                     }
                 }
             }
@@ -1673,7 +1691,16 @@ namespace R2NES::Core
                 const bool spriteWins = spriteSample && (!bgPixelColor || !(spriteSample & VideoDot::BehindBackground));
                 return spriteWins ? (spriteSample >> 8) & 63 : background;
             };
-            if (raster.empty())
+            if (const auto *vs = vsSystem())
+            {
+                // Both VideoDot::resolve and the GPU accept pre-resolved ARGB.
+                const uint32_t rgb = vs->palette(ppuMask >> 5)[visibleColor()];
+                if (raster.empty())
+                    frameBuffer[offset] = rgb;
+                else
+                    raster[offset] = rgb;
+            }
+            else if (raster.empty())
                 frameBuffer[offset] = VideoDot::colors[bank * 64 + visibleColor()];
             else
                 raster[offset] = (bank << 16) | background | spriteSample |
@@ -1696,7 +1723,7 @@ namespace R2NES::Core
         // Em quadros ímpares com rendering ativo, o hardware pula o dot 340
         // do pré-render: depois de processar o dot 339, vai direto ao próximo
         // quadro (scanline 0, dot 0).
-        if (!pal && scanline == -1 && cycle == 339 && renderingEnabled && (frameCounter % 2 != 0))
+        if (!pal && scanline == -1 && cycle == 339 && renderingEnabled && (frameCounter % 2 != 0) && !vsSystem())
         {
             oddFrameFirstPixel = true;
             cycle = 0;

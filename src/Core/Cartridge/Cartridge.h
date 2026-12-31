@@ -4,6 +4,7 @@
 #include "Core/Cartridge/ROM/CHRROM.h"
 #include "Core/Cartridge/ROM/PRGROM.h"
 #include "Core/Cartridge/UNIF.h"
+#include "Core/IO/VsSystem.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -79,6 +80,7 @@ namespace R2NES::Core
 
         // Retorna o hash CRC32 da ROM (excluindo o cabeçalho iNES)
         std::string getRomHash() const { return romHash; }
+        VsSystem *vsSystem() const { return vs.get(); }
         uint16_t getMapperId() const { return mapperID; }
 
         // Chamados a cada ciclo pelo NES: mantém o encaminhamento visível
@@ -128,6 +130,7 @@ namespace R2NES::Core
         bool mapper2BusConflicts = true;
         bool mapper3BusConflicts = true;
         bool mapper7BusConflicts = false;
+        std::unique_ptr<VsSystem> vs;
         std::string romHash;
 
         bool imageValid = false;

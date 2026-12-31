@@ -70,6 +70,7 @@ namespace R2NES::Core
     private:
         template <bool Pal>
         void stepRegion(bool honorCPUOverclock);
+        void syncRegion();
         void serviceIRQ();
         bool clockDmcDma(bool oamActive);
         static void advancePpuReadPhase(void *context);
@@ -84,6 +85,7 @@ namespace R2NES::Core
 
         // Estado interno
         bool cartridgeLoaded = false; // Indica se um cartucho está presente
+        bool preferredPal = false;
         bool pal = false;
         uint8_t palPhase = 0;
         unsigned cpuMultiplierPercent = 100;
