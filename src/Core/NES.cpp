@@ -74,7 +74,7 @@ namespace R2NES::Core
 
     void NES::setPAL(bool enabled)
     {
-        if ((bus.cart && bus.cart->vsSystem()) || preferredPal == enabled)
+        if ((bus.cart && hasFixedRegion(bus.cart->getRegion())) || preferredPal == enabled)
             return;
         preferredPal = enabled;
         syncRegion();
@@ -83,7 +83,8 @@ namespace R2NES::Core
 
     void NES::syncRegion()
     {
-        const bool effectivePal = preferredPal && !(bus.cart && bus.cart->vsSystem());
+        const auto region = bus.cart ? bus.cart->getRegion() : RomRegion::Unknown;
+        const bool effectivePal = hasFixedRegion(region) ? region == RomRegion::Pal : preferredPal;
         if (pal == effectivePal)
             return;
         pal = effectivePal;

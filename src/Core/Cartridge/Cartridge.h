@@ -81,6 +81,7 @@ namespace R2NES::Core
         // Retorna o hash CRC32 da ROM (excluindo o cabeçalho iNES)
         std::string getRomHash() const { return romHash; }
         VsSystem *vsSystem() const { return vs.get(); }
+        RomRegion getRegion() const { return vs ? RomRegion::Ntsc : region; }
         uint16_t getMapperId() const { return mapperID; }
 
         // Chamados a cada ciclo pelo NES: mantém o encaminhamento visível
@@ -124,6 +125,7 @@ namespace R2NES::Core
         bool usesPpuReadContext = false;
 
         MirrorMode mirror = MirrorMode::HORIZONTAL;
+        RomRegion region = RomRegion::Unknown;
         uint16_t mapperID = 0;
         uint16_t prgBanks = 0;
         uint16_t chrBanks = 0;

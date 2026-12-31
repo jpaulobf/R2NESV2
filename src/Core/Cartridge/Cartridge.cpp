@@ -139,6 +139,7 @@ namespace R2NES::Core
             // Hash do payload PRG+CHR normalizado, independente dos metadados UNIF.
             if (!loadFromBuffer(normalized, info))
                 return false;
+            region = info.unif.region;
             romHash = calculateRomHash(normalized);
             return true;
         }
@@ -179,6 +180,20 @@ namespace R2NES::Core
                 (header.mapper1 & 0x01) ? MirrorMode::VERTICAL : MirrorMode::HORIZONTAL;
 
         const bool isNes2Header = (header.mapper2 & 0x0C) == 0x08;
+        if (isNes2Header)
+        {
+            constexpr RomRegion timing[] = {RomRegion::Ntsc, RomRegion::Pal, RomRegion::Multi, RomRegion::Dendy};
+            region = timing[buffer[12] & 3];
+        }
+        else if (header.tv_system1 <= 1 && !(header.tv_system2 & 0xCC) &&
+                 std::all_of(buffer.begin() + 11, buffer.begin() + 16, [](uint8_t b)
+                             { return b == 0; }))
+        {
+            // iNES: byte 9 e extensão opcional do byte 10. Ignore cabeçalhos com lixo no padding.
+            const unsigned tv = header.tv_system2 & 3;
+            region = (tv & 1) ? RomRegion::Multi : (header.tv_system1 || tv == 2) ? RomRegion::Pal
+                                                                                  : RomRegion::Ntsc;
+        }
         const uint8_t submapper = isNes2Header ? header.prg_ram_size >> 4 : 0;
         mapperID = (header.mapper2 & 0xF0) | (header.mapper1 >> 4);
         if (isNes2Header)
