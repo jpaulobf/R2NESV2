@@ -504,6 +504,37 @@ namespace R2NES::Core
         }
     }
 
+    bool Window::autoLoadEnabled(AutoLoadScope scope) const
+    {
+        if (scope == AutoLoadScope::Global)
+            return configManager.getValue(globalAutoLoadKey) == "1";
+        return !gameAutoLoadKey.empty() && configManager.getValue(gameAutoLoadKey) == "1";
+    }
+
+    bool Window::canSetGameAutoLoad() const
+    {
+        return !gameAutoLoadKey.empty() && !autoLoadEnabled(AutoLoadScope::Global);
+    }
+
+    bool Window::shouldAutoLoad() const
+    {
+        return !gameAutoLoadKey.empty() &&
+               (autoLoadEnabled(AutoLoadScope::Global) || autoLoadEnabled(AutoLoadScope::CurrentGame));
+    }
+
+    bool Window::setAutoLoad(AutoLoadScope scope, bool enabled)
+    {
+        if (scope == AutoLoadScope::CurrentGame && !canSetGameAutoLoad())
+            return false;
+        const std::string key = scope == AutoLoadScope::Global ? globalAutoLoadKey : gameAutoLoadKey;
+        const auto previous = configManager.getValue(key);
+        configManager.setValue(key, enabled ? "1" : "0");
+        if (configManager.saveConfigFile())
+            return true;
+        configManager.setValue(key, previous);
+        return false;
+    }
+
     // Renderiza a barra principal de menus e o navegador de arquivos.
     void Window::renderMenu()
     {
@@ -535,6 +566,13 @@ namespace R2NES::Core
                     }
                     ImGui::EndMenu();
                 }
+                ImGui::Separator();
+                const bool global = autoLoadEnabled(AutoLoadScope::Global);
+                if (ImGui::MenuItem("Auto-load Last Save-State (Global)", nullptr, global))
+                    setAutoLoad(AutoLoadScope::Global, !global);
+                const bool game = autoLoadEnabled(AutoLoadScope::CurrentGame);
+                if (ImGui::MenuItem("Auto-load Last Save-State (Current Game)", nullptr, game, canSetGameAutoLoad()))
+                    setAutoLoad(AutoLoadScope::CurrentGame, !game);
                 ImGui::Separator();
                 if (ImGui::BeginMenu("Recent Files"))
                 {
@@ -570,6 +608,7 @@ namespace R2NES::Core
                 ImGui::EndMenu();
             }
 
+            renderSystemMenu();
             renderDisplayMenu();
 
             if (ImGui::BeginMenu("Sound"))

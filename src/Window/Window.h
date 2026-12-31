@@ -31,6 +31,7 @@ namespace R2NES::Core
 {
     class NtscShaderPipeline;
     class PPUGPU;
+    struct VsSystem;
     class Window
     {
     public:
@@ -82,6 +83,7 @@ namespace R2NES::Core
         using CheatsEnabledCallback = std::function<void(bool)>;
         using CheatEntryEnabledCallback = std::function<void(std::size_t, bool)>;
 
+        void setVsMenuCallback(std::function<VsSystem *()> cb) { vsMenuCallback = std::move(cb); }
         void setCheatMenuCallback(CheatMenuCallback cb) { cheatMenuCallback = cb; }
         void setCheatsEnabledCallback(CheatsEnabledCallback cb) { cheatsEnabledCallback = cb; }
         void setCheatEntryEnabledCallback(CheatEntryEnabledCallback cb) { cheatEntryEnabledCallback = cb; }
@@ -406,6 +408,16 @@ namespace R2NES::Core
         /* Retorna o slot atualmente selecionado para save states. */
         int getSaveSlot() const { return saveSlot; }
 
+        enum class AutoLoadScope
+        {
+            Global,
+            CurrentGame
+        };
+        bool autoLoadEnabled(AutoLoadScope scope) const;
+        bool canSetGameAutoLoad() const;
+        bool setAutoLoad(AutoLoadScope scope, bool enabled);
+        bool shouldAutoLoad() const;
+
         /* Solicita o salvamento de estado e notifica o callback correspondente. */
         void setSave(bool save)
         {
@@ -465,9 +477,10 @@ namespace R2NES::Core
         void restoreFullscreenWindow();
 
         /* Atualiza o estado do cartucho e recria o menu para refletir as opções disponíveis. */
-        void setCartLoaded(bool loaded)
+        void setCartLoaded(bool loaded, const std::string &romHash = {})
         {
             cartLoaded = loaded;
+            gameAutoLoadKey = loaded && !romHash.empty() ? "auto_load_last_state_" + romHash : "";
             this->createMenu(); // Recria o menu para atualizar o estado do item Unload
         }
 
@@ -489,6 +502,7 @@ namespace R2NES::Core
 
         /* Renderiza a barra principal de menus e o navegador de arquivos. */
         void renderMenu();
+        void renderSystemMenu();
         void renderDisplayMenu();
         void setVideoFilter(SDL_ScaleMode mode);
         R2Window::NesVideoLayout currentVideoLayout() const;
@@ -632,6 +646,8 @@ namespace R2NES::Core
         RegionCallback regionCallback = nullptr;
         bool palRegion = false;
         CPUOverclockCallback cpuOverclockCallback = nullptr;
+        std::function<VsSystem *()> vsMenuCallback;
+        void renderVsMenu(VsSystem &vs);
         CheatMenuCallback cheatMenuCallback = nullptr;
         CheatsEnabledCallback cheatsEnabledCallback = nullptr;
         CheatEntryEnabledCallback cheatEntryEnabledCallback = nullptr;
@@ -692,6 +708,8 @@ namespace R2NES::Core
 
         // Verifica se o cartucho foi introduzido e lido
         bool cartLoaded = false;
+        static constexpr const char *globalAutoLoadKey = "auto_load_last_state";
+        std::string gameAutoLoadKey;
 
         // Configuração para inversão dos botões A e B
         bool invertBAYB = false;
