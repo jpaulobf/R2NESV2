@@ -21,6 +21,23 @@ Open **Input → Player Controller**, choose **Player 1** or **Player 2**, then 
 
 For light gun games, turn on **Input → Enable Zapper**, aim with the mouse and click the left button to fire.
 
+## Profiles
+
+Profiles save your display, audio, controls, region preference and **Hacks** settings. For example, you can keep a general setup and enable the Zapper only for a particular game.
+
+| Menu | Save shortcut | When Auto-Restore runs |
+| --- | --- | --- |
+| **Profiles → Emulator Profile** | **Ctrl+Shift+E** | When R2NES starts |
+| **Profiles → Game Profile** | **Ctrl+Shift+G** | When you open a game with a saved profile |
+
+Save your general settings first, then open a game, adjust its settings and save its game profile. Enable either or both **Auto-Restore** options to apply them automatically. Both start off. You can also restore a profile manually from its menu.
+
+A game profile takes precedence until you close the game, switch games or restore the emulator profile. Games with fixed timing still use their detected region. Changing the active timing resets the console. If you also use **Auto-load Last Save-State**, R2NES applies the game profile first.
+
+**Delete** removes the saved profile and keeps the current settings. **Restore Factory Defaults** resets the current session and keeps your saved profiles. Neither action deletes save states.
+
+On Windows, look in `%APPDATA%\R2NESV2\R2NESV2\profiles`. On other platforms, look in the `profiles` folder under SDL's preferences directory for R2NESV2. The general profile is stored in `emulator.ini`. Game profiles use `games/<ROM hash>.ini`, so you can rename a ROM or put it in a ZIP and keep the same settings. R2NES skips damaged profiles. Saving again replaces the file.
+
 ## Save and resume
 
 **Save states** capture the game at the moment you press **F5**. Pick one of three slots under **File → Save State Slot** and press **F6** to load that slot. R2NES keeps these files in `savestates/`. Save states only work with the same ROM, region and a compatible emulator version.
