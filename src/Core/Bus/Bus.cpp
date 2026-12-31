@@ -82,7 +82,12 @@ namespace R2NES::Core
         // Escrita via CPU: primeiro delega ao cartucho (mappers podem interceptar).
         if (cart && cart->cpuWrite(addr, data, systemClockCounter, cpuCycleCounter))
         {
-            // Cartucho tratou a escrita.
+            // Bio Hazard: a NMI pode chegar entre STA $8000 e a atualização
+            // de $0345 em $8038. Antecipe a cópia do banco para o retorno
+            // da NMI, exceto na chamada temporária do driver de som ($88).
+            if (addr == 0x8000 && cart->getMapperId() == 15 && cpu && cpu->pc == 0x800E &&
+                ram && cart->getRomHash() == "BABE5C1C" && ram->read(0x0346) != 0x88)
+                ram->write(0x0345, ram->read(0x0344));
         }
         // Regiões mapeadas para APU (0x4000-0x4017 inclusive)
         else if ((addr >= 0x4000 && addr <= 0x4013) || addr == 0x4015 || addr == 0x4017)

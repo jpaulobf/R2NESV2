@@ -1771,6 +1771,9 @@ namespace R2NES::Core
         ppuIoBusDecayElapsed = 0;
         ppuIoBusDecayNext = 0;
         resetRegisterWriteLockoutDots = pal ? 106022u : PpuRegisterWriteLockoutDots;
+        // Bio Hazard ativa NMI antes do fim do reset e espera por ela em $FCA5.
+        if (bus && bus->cart && bus->cart->getMapperId() == 15 && bus->cart->getRomHash() == "BABE5C1C")
+            resetRegisterWriteLockoutDots = 0;
         vramAddr = 0;
         pendingMapperRead = 0xFFFF;
         pendingPpuDataReadDots = 0;
