@@ -28,3 +28,4 @@ build-linux-sanitize/*
 build-gui-mappers/*
 build-libretro/*
 build-libretro-android/*
+savestates/*
