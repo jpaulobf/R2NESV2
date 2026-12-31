@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/Cartridge/RomRegion.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@ namespace R2NES::Core
         std::string name;
         int mapper = -1;
         bool unsupported = false;
+        RomRegion region = RomRegion::Unknown;
     };
 
     // Normaliza as placas UNIF explicitamente suportadas, sem alterar a ROM original.

@@ -27,6 +27,7 @@ namespace R2NES::Core
         std::array<Chunk, 16> prg{}, chr{};
         std::string board;
         int mirror = -1;
+        int tv = -1;
         for (size_t p = 32; p < input.size();)
         {
             if (input.size() - p < 8)
@@ -49,6 +50,11 @@ namespace R2NES::Core
                 board = board.substr(first, last - first + 1);
                 std::transform(board.begin(), board.end(), board.begin(), [](unsigned char c)
                                { return std::toupper(c); });
+            }
+            else if (tag == "TVCI")
+            {
+                // Metadados ausentes, inválidos ou duplicados mantêm a escolha manual.
+                tv = tv == -1 && length == 1 && input[p] <= 2 ? input[p] : -2;
             }
             else if (tag == "MIRR")
             {
@@ -81,6 +87,9 @@ namespace R2NES::Core
         if (info)
         {
             info->name = board;
+            info->region = tv == 0 ? RomRegion::Ntsc : tv == 1 ? RomRegion::Pal
+                                                   : tv == 2   ? RomRegion::Multi
+                                                               : RomRegion::Unknown;
             if (mapper)
                 info->mapper = static_cast<int>(mapper);
         }
@@ -135,6 +144,7 @@ namespace R2NES::Core
         result[5] = csize / 8192;
         result[6] = uint8_t((mapper & 15) << 4) | uint8_t(mirror == 1);
         result[7] = uint8_t(mapper & 0xF0) | 8;
+        result[12] = tv >= 0 ? uint8_t(tv) : 2;
         if (mapper == 3)
             result[8] = 0x20; // CNROM físico: submapper 2, conflitos AND.
         for (const auto &chunks : {prg, chr})
