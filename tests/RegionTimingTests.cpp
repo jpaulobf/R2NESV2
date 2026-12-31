@@ -40,6 +40,46 @@ int main(int argc, char **argv)
         rom[5] = 1;
         rom[16 + 0x7ffc] = 0;
         rom[16 + 0x7ffd] = 0x80;
+        FixtureNES automatic("");
+        const auto load = [&](uint8_t flags, uint8_t byte9, uint8_t byte10, uint8_t byte12, RomRegion expected)
+        {
+            auto bytes = rom;
+            bytes[7] = flags;
+            bytes[9] = byte9;
+            bytes[10] = byte10;
+            bytes[12] = byte12;
+            auto cart = std::make_shared<Cartridge>(bytes);
+            check(automatic.insertCartridge(cart) && cart->getRegion() == expected, "ROM region detection");
+            automatic.reset();
+        };
+        automatic.setPAL(true);
+        load(0, 0, 0, 0, RomRegion::Ntsc);
+        check(!automatic.isPAL(), "iNES NTSC override");
+        automatic.step();
+        automatic.setPAL(true);
+        check(!automatic.isPAL() && automatic.getSystemClockCounter() == 1, "Blocked change reset console");
+        load(8, 0, 0, 1, RomRegion::Pal);
+        automatic.setPAL(false);
+        check(automatic.isPAL(), "NES 2.0 PAL lock");
+        frame(automatic);
+        const auto palFrame = frame(automatic);
+        check(palFrame == 33247 || palFrame == 33248, "Auto PAL timing");
+        load(8, 0, 0, 0, RomRegion::Ntsc);
+        check(!automatic.isPAL(), "NES 2.0 NTSC swap");
+        load(8, 0, 0, 2, RomRegion::Multi);
+        check(automatic.isPAL(), "Manual preference lost");
+        automatic.setPAL(false);
+        check(!automatic.isPAL(), "Multi-region blocked");
+        load(0, 1, 0, 0, RomRegion::Pal);
+        check(automatic.isPAL(), "iNES PAL override");
+        load(0, 0, 2, 0, RomRegion::Pal);
+        load(0, 0, 3, 0, RomRegion::Multi);
+        load(0, 0, 0, 68, RomRegion::Unknown);
+        load(8, 0, 0, 3, RomRegion::Dendy);
+        check(!automatic.isPAL(), "Fallback lost NTSC");
+        automatic.setPAL(true);
+        check(automatic.isPAL(), "Fallback locked");
+        rom[10] = 1; // iNES dual: exercise manual changes and cross-region states.
         const auto path = std::filesystem::path(argv[1]) / "timing.nes";
         {
             std::ofstream f(path, std::ios::binary);

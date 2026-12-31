@@ -65,6 +65,15 @@ static void generated(const std::filesystem::path &dir)
         Bytes normalized;
         std::string error;
         const auto bytes = unif(tc);
+        check(Cartridge(bytes).getRegion() == RomRegion::Unknown, "Missing TVCI locked region");
+        for (uint8_t tv : {0, 1, 2})
+        {
+            auto timed = bytes;
+            chunk(timed, "TVCI", {tv});
+            const auto expected = tv == 0 ? RomRegion::Ntsc : tv == 1 ? RomRegion::Pal
+                                                                      : RomRegion::Multi;
+            check(Cartridge(timed).getRegion() == expected, "UNIF TVCI ignored");
+        }
         check(decodeSachenUNIF(bytes, normalized, error), "Valid UNIF rejected");
         check(normalized.size() == 16 + 65536 + (tc ? 131072 : 65536), "Wrong normalized size");
         check(normalized[16] == 0x11 && normalized[16 + 32768] == 0x22, "PRG chip order wrong");

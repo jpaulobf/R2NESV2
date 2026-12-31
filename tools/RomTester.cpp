@@ -287,21 +287,17 @@ namespace
         if (!cart->isValid())
             throw std::runtime_error("Imagem inválida ou configuração de memória/submapper não suportada");
 
-        // iNES usa o bit 0 do byte 9. NES 2.0 especifica o sistema no byte 12.
-        const bool pal = bytes[0] == 'N' && ((bytes[7] & 12) == 8 ? (bytes[12] & 3) == 1 : bytes[9] == 1);
-        r.info += pal ? " · PAL" : " · NTSC";
         const auto makeConsole = [&](std::shared_ptr<Cartridge> cartridge)
         {
             auto machine = std::make_unique<NES>();
             if (!machine->insertCartridge(std::move(cartridge)))
                 throw std::runtime_error("Falha ao inserir o cartucho");
-            if (pal)
-                machine->setPAL(true); // A mudança de região já reinicia o console.
-            else
-                machine->reset();
+            machine->reset();
             return machine;
         };
         auto nes = makeConsole(std::move(cart));
+        const bool pal = nes->isPAL();
+        r.info += pal ? " · PAL" : " · NTSC";
         std::unique_ptr<NES> neutral;
         const auto framesUntil = [pal](unsigned s)
         { return unsigned(std::lround(s * (pal ? 50.00698 : 60.09881))); };

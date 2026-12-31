@@ -21,6 +21,7 @@ static void start(FixtureNES &nes, bool layers = false, bool pal = false)
 {
     auto &ppu = nes.getPpu();
     nes.setPAL(pal);
+    check(nes.isPAL() == pal, "Wrong region for Zapper timing");
     ppu.reset();
     ppu.videoOutput(layers);
     ppu.ppuWrite(0x3f00, 0x0f);
@@ -155,6 +156,7 @@ try
     std::copy_n("NES", 3, rom.begin());
     rom[3] = 0x1a;
     rom[4] = 1;
+    rom[10] = 1; // iNES dual: testar a Zapper em NTSC e PAL.
     auto nes = std::make_unique<FixtureNES>("");
     check(nes->insertCartridge(std::make_shared<FixtureCartridge>(rom)), "NROM");
     edges(*nes);

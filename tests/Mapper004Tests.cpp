@@ -494,14 +494,15 @@ static void cpuIrq(const std::filesystem::path &dir)
             n.step();
         check(n.getCpu().pc == 0xE100, "Late IRQ never accepted");
     }
-    // A branch samples before displacement fetch, not on opcode fetch or
-    // on the extra taken cycle. Crossing a page adds a PCH-fixup polling point.
+    // IRQ is sampled on the opcode cycle and again on cycle 3 only for a
+    // page crossing. A late IRQ otherwise waits through the following NOP.
     for (unsigned scenario = 0; scenario < 4; ++scenario)
     {
         auto bytes = rom();
         const unsigned start = scenario == 3 ? 0xE0FD : 0xE000;
         bytes[16 + start - 0x8000] = 0xD0;
         bytes[16 + start - 0x8000 + 1] = 2;
+        bytes[16 + start - 0x8000 + 2] = 0xEA; // Replace the high byte of the fixture JMP with NOP.
         bytes[16 + 0x7FFC] = start & 255;
         bytes[16 + 0x7FFD] = start >> 8;
         bytes[16 + 0x7FFE] = 0;
@@ -522,27 +523,24 @@ static void cpuIrq(const std::filesystem::path &dir)
             arm(n);
         n.step();
         if (scenario >= 2)
-            arm(n); // Arrives after displacement polling.
+            arm(n); // Asserted before the third cycle.
         if (scenario != 0)
             n.step();
         if (scenario == 3)
             n.step();
-        if (scenario == 1)
+        unsigned returnPc = start + (scenario == 0 ? 2 : 4);
+        if (scenario == 0 || scenario == 2)
         {
             n.step();
             n.step();
-            check(n.getCpu().complete() && n.getCpu().pc == 0xE005, "Branch incorrectly polled on opcode fetch");
-            continue;
-        }
-        if (scenario == 2)
-        {
-            n.step();
-            n.step();
-            check(n.getCpu().pc == 0xE005 && n.getCpu().complete(), "Taken branch polled again without page cross");
+            ++returnPc;
+            check(n.getCpu().pc == returnPc && n.getCpu().complete(), "Late branch IRQ skipped NOP");
         }
         for (unsigned i = 0; i < 7; ++i)
             n.step();
-        check(n.getCpu().pc == 0xE200, "Branch displacement/PCH IRQ polling failed");
+        check(n.getCpu().pc == 0xE200, "Branch IRQ polling failed");
+        const auto &ram = *n.getBus().ram;
+        check(unsigned((ram.read(0x1FD) << 8) | ram.read(0x1FC)) == returnPc, "Wrong stacked branch PC");
     }
 }
 static void integration(const std::filesystem::path &dir)

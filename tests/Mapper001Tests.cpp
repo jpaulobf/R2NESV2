@@ -486,6 +486,7 @@ static void consoleTests(const std::filesystem::path &dir)
         for (unsigned percent : {100u, 125u, 150u, 175u, 200u})
         {
             auto bytes = rom(16, 0);
+            bytes[12] = 2; // NES 2.0 multi-region for manual timing tests.
             const size_t base = 16 + 15 * 0x4000;
             bytes[base] = 0x4c; // JMP $C000
             bytes[base + 1] = 0x00;
@@ -495,6 +496,7 @@ static void consoleTests(const std::filesystem::path &dir)
             FixtureNES nes;
             check(nes.insertCartridge(saveRom(dir, bytes).string()), "Overclock ROM failed");
             nes.setPAL(pal);
+            check(nes.isPAL() == pal, "Wrong region for overclock test");
             nes.setCPUOverclock(true, percent / 100.0f);
             for (int i = 0; i < 100; ++i)
                 nes.step();

@@ -31,10 +31,79 @@ static void restoreCPU(CPU &cpu)
     check(bool(input), "mid-interrupt CPU state rejected");
 }
 
+static void branchIrq(const std::vector<uint8_t> &rom)
+{
+    FixtureNES nes("");
+    check(nes.insertCartridge(std::make_shared<Cartridge>(rom)), "Branch fixture rejected");
+    auto &cpu = nes.getCpu();
+    auto &ram = *nes.getBus().ram;
+    // BCC +2: não tomado, tomado na mesma página, tomado cruzando a página.
+    for (int clocks : {2, 3, 4})
+        for (int asserted = 1; asserted <= clocks; ++asserted)
+        {
+            cpu.reset();
+            cycle(cpu, 7);
+            const uint16_t start = clocks == 4 ? 0x02FC : 0x0240;
+            const uint16_t next = start + (clocks == 2 ? 2 : 4);
+            cpu.pc = start;
+            cpu.status = CPU::U | (clocks == 2 ? CPU::C : 0);
+            cpu.x = 0;
+            ram.write(start, 0x90);
+            ram.write(start + 1, 2);
+            ram.write(next, 0xE8); // INX
+            for (int tick = 1; tick <= clocks; ++tick)
+            {
+                cpu.setIrqLine(tick >= asserted);
+                cpu.clock();
+            }
+            check(cpu.complete() && cpu.pc == next, "Wrong branch target or duration");
+            const bool delayed = asserted > (clocks == 4 ? 3 : 1);
+            if (delayed)
+            {
+                cycle(cpu, 2);
+                check(cpu.x == 1, "Late IRQ preempted the instruction after a branch");
+            }
+            cpu.setIrqLine(false);
+            cycle(cpu, 7);
+            const unsigned stacked = (ram.read(0x1FD) << 8) | ram.read(0x1FC);
+            check(cpu.pc == 0xA000 && stacked == unsigned(next + delayed), "Incorrect branch IRQ return PC");
+        }
+}
+
+static void interruptRom(const std::string &path)
+{
+    FixtureNES nes("");
+    nes.setCheatDirectory("");
+    check(nes.insertCartridge(path), "Interrupt ROM rejected");
+    nes.reset();
+    nes.getApu().setAudioOutputSuppressed(true);
+    // Os testes individuais de Blargg publicam o resultado na nametable.
+    for (int frame = 0; frame < 900; ++frame)
+    {
+        do
+            nes.step(false);
+        while (!nes.isFrameComplete());
+        nes.clearFrameComplete();
+        std::string screen;
+        for (int i = 0; i < 960; ++i)
+            screen += char(nes.getPpu().getVram().readRaw(i));
+        if (screen.find("Passed") != std::string::npos)
+            return;
+        if (screen.find("Failed") != std::string::npos)
+            throw std::runtime_error("Interrupt ROM failed: " + path);
+    }
+    throw std::runtime_error("Interrupt ROM timed out: " + path);
+}
+
 int main(int argc, char **argv)
 {
     try
     {
+        if (argc == 3 && std::string(argv[1]) == "--rom")
+        {
+            interruptRom(argv[2]);
+            return 0;
+        }
         check(argc == 2, "expected temporary directory");
         std::filesystem::create_directories(argv[1]);
         const auto path = std::filesystem::path(argv[1]) / "interrupts.nes";
@@ -55,6 +124,7 @@ int main(int argc, char **argv)
         rom[16 + 0x3FFD] = 0x80;
         rom[16 + 0x3FFE] = 0x00;
         rom[16 + 0x3FFF] = 0xA0;
+        branchIrq(rom);
         std::ofstream file(path, std::ios::binary);
         file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
         file.close();
