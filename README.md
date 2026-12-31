@@ -31,7 +31,7 @@ ROM images are limited to 64 MiB and ZIP archives to 128 MiB. ZIP loading
 supports stored and DEFLATE entries, including data descriptors, and checks
 sizes and CRC. Encrypted, multi-disk and ZIP64 archives are not supported.
 
-Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 16, 23, 27, 40, 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 99, 118, 147, 150, 187, 189, 202, 210, 211, and 212**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
+Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 15, 16, 23, 27, 40, 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 99, 118, 147, 150, 164, 187, 189, 202, 210, 211, 212, and 228**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
 
 Recent accuracy work covers CPU interrupts and unofficial instructions, OAM and DMC DMA, APU frame and DMC timing, and PPU register, rendering and sprite evaluation behavior. Regression tests exercise cycle timing, open bus, state restoration and mapper behavior. Optimizations also reduce rewind allocations, repeated CPU instruction classification and PPU bookkeeping; performance gains depend on the game and settings.
 
