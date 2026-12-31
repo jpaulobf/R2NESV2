@@ -13,22 +13,38 @@ namespace R2NES::Core
         auto *vs = cartLoaded && vsMenuCallback ? vsMenuCallback() : nullptr;
         if (ImGui::BeginMenu("Region"))
         {
-            // Keep the user's home-console choice while the arcade board runs in NTSC.
-            const bool pal = !vs && palRegion;
-            if (ImGui::MenuItem("NTSC", nullptr, !pal) && pal)
+            const auto region = vs ? RomRegion::Ntsc : romRegion;
+            const bool fixed = hasFixedRegion(region);
+            const auto selected = fixed ? RegionMode::Auto : regionMode;
+            const bool pal = fixed ? region == RomRegion::Pal : selected == RegionMode::Pal;
+            const auto option = [&](const char *label, RegionMode mode)
             {
-                palRegion = false;
-                if (regionCallback)
-                    regionCallback(false);
-            }
-            if (ImGui::MenuItem("PAL", nullptr, pal, !vs) && !pal)
-            {
-                palRegion = true;
-                if (regionCallback)
-                    regionCallback(true);
-            }
+                const bool enabled = !fixed || mode == RegionMode::Auto;
+                if (ImGui::MenuItem(label, nullptr, selected == mode, enabled) && selected != mode)
+                {
+                    regionMode = mode;
+                    const bool nextPal = mode == RegionMode::Pal;
+                    // Auto and manual NTSC use the same fallback. Keep the current frame and rewind history.
+                    if (regionCallback && nextPal != pal)
+                        regionCallback(nextPal);
+                }
+            };
+            option("Auto", RegionMode::Auto);
+            option("NTSC", RegionMode::Ntsc);
+            option("PAL", RegionMode::Pal);
+            ImGui::Separator();
             if (vs)
                 ImGui::TextDisabled("Vs. System uses NTSC");
+            else if (fixed)
+                ImGui::TextDisabled("Detected from ROM: %s", pal ? "PAL" : "NTSC");
+            else if (region == RomRegion::Multi)
+                ImGui::TextDisabled("Multi-region ROM");
+            else if (region == RomRegion::Dendy)
+                ImGui::TextDisabled("Dendy timing unavailable");
+            else if (cartLoaded)
+                ImGui::TextDisabled("ROM region unknown");
+            if (!fixed && selected == RegionMode::Auto)
+                ImGui::TextDisabled(cartLoaded ? "Default: NTSC" : "Detect on ROM load");
             ImGui::EndMenu();
         }
         ImGui::Separator();

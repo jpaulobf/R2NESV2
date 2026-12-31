@@ -22,6 +22,7 @@
 #include "KeyboardDialog.h"
 #include "KeyboardConfig.h"
 #include "Common/Common.h"
+#include "Core/Cartridge/RomRegion.h"
 #include "VideoLayout.h"
 #include "imgui.h"
 #include "MemoryAccess.h"
@@ -477,9 +478,10 @@ namespace R2NES::Core
         void restoreFullscreenWindow();
 
         /* Atualiza o estado do cartucho e recria o menu para refletir as opções disponíveis. */
-        void setCartLoaded(bool loaded, const std::string &romHash = {})
+        void setCartLoaded(bool loaded, const std::string &romHash = {}, RomRegion region = RomRegion::Unknown)
         {
             cartLoaded = loaded;
+            romRegion = loaded ? region : RomRegion::Unknown;
             gameAutoLoadKey = loaded && !romHash.empty() ? "auto_load_last_state_" + romHash : "";
             this->createMenu(); // Recria o menu para atualizar o estado do item Unload
         }
@@ -644,7 +646,14 @@ namespace R2NES::Core
         TilesCallback tilesCallback = nullptr;
         SpritesCallback spritesCallback = nullptr;
         RegionCallback regionCallback = nullptr;
-        bool palRegion = false;
+        RomRegion romRegion = RomRegion::Unknown;
+        enum class RegionMode
+        {
+            Auto,
+            Ntsc,
+            Pal
+        };
+        RegionMode regionMode = RegionMode::Auto;
         CPUOverclockCallback cpuOverclockCallback = nullptr;
         std::function<VsSystem *()> vsMenuCallback;
         void renderVsMenu(VsSystem &vs);
