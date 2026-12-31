@@ -320,6 +320,14 @@ It does not establish complete sprite shifter behavior during rendering toggles.
 It also checks 8x16 to 8x8 sprite size changes before and after the first
 pattern fetch, with and without vertical flip.
 
+When available in `nestest/blarg`, the five individual Blargg interrupt ROMs
+run as `cpu-interrupt-rom-*` tests. The runner reads the on-screen result from
+the nametable. Run `ctest --test-dir build-headless -R cpu-interrupt` for the
+ROMs and synthetic tests. The synthetic cases vary the first asserted IRQ
+cycle for a branch that falls through, branches within a page, or crosses a
+page. Only the last case samples IRQ again on cycle 3. See the
+[Blargg timing tables](https://github.com/christopherpow/nes-test-roms/blob/master/cpu_interrupts_v2/source/5-branch_delays_irq.s).
+
 `cpu-interrupt` tests the three NTSC PPU-dot phases of VBlank NMI sampling,
 including save/load with a PPU edge pending, NMI edges during BRK and IRQ, stacked PC/B, late NMI,
 CPU restore during the sequence, rejection of an old `R2NK` state, and IRQ
@@ -817,11 +825,10 @@ lack the required data and are rejected. Complete initialization preserves the
 cartridge RAM and selects deterministic banks; it is not electrical warm reset.
 The consecutive-$C001 silicon reload glitch is not modeled by this revision.
 
-Broader CPU/APU diagnostics `4-jitter`, `6-irq_flag_timing`,
-`5-branch_delays_irq`, and `2-nmi_and_brk` still fail. The same ROMs were checked
-with the pre-change CPU/NES sources: all four already failed. The first two
-report late APU frame IRQ flags; the remaining tests include behavior beyond
-this mapper revision. They are not claimed as passing by this suite.
+The earlier MMC3 review recorded failures in `4-jitter`, `6-irq_flag_timing`,
+`5-branch_delays_irq` and `2-nmi_and_brk`. All four subsequently passed
+individually. The MMC3 synthetic branch tests now check the stacked return
+address for both immediate and deferred interrupts.
 
 References: https://www.nesdev.org/wiki/MMC3,
 https://www.nesdev.org/wiki/MMC6,
