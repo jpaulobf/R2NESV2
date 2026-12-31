@@ -154,6 +154,13 @@ namespace R2NES::Core
     // Distribui eventos SDL entre ImGui, controles, mouse, teclado, menus e janelas auxiliares.
     void Window::pollEvents()
     {
+        // Apply outside ImGui and before a queued ROM change can replace the selected game.
+        if (pendingProfile)
+        {
+            const auto [action, scope] = *pendingProfile;
+            pendingProfile.reset();
+            performProfile(action, scope);
+        }
         SDL_Event e;
         while (SDL_PollEvent(&e))
         {
@@ -185,6 +192,16 @@ namespace R2NES::Core
                     releaseMenuPause(true);
                 else if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
                     menuPauseSuspendedUntilClose = false;
+            }
+
+            if (e.type == SDL_EVENT_KEY_DOWN && e.key.windowID == SDL_GetWindowID(window) &&
+                (e.key.mod & SDL_KMOD_CTRL) && (e.key.mod & SDL_KMOD_SHIFT) &&
+                !(e.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) && (e.key.key == SDLK_E || e.key.key == SDLK_G))
+            {
+                const bool game = e.key.key == SDLK_G;
+                if (!e.key.repeat && profiles && (!game || profiles->hasGame()))
+                    performProfile(ProfileAction::Save, game ? ProfileScope::Game : ProfileScope::Emulator);
+                continue;
             }
 
             if (handleWindowShortcut(e, SDL_GetWindowID(window), [this]
@@ -722,6 +739,8 @@ namespace R2NES::Core
                 }
                 ImGui::EndMenu();
             }
+
+            renderProfilesMenu();
 
             if (ImGui::BeginMenu("Debug"))
             {

@@ -21,6 +21,8 @@
 #include "Util/ConfigManager.h"
 #include "KeyboardDialog.h"
 #include "KeyboardConfig.h"
+#include "ProfileStore.h"
+#include <optional>
 #include "Common/Common.h"
 #include "Core/Cartridge/RomRegion.h"
 #include "VideoLayout.h"
@@ -409,6 +411,9 @@ namespace R2NES::Core
         /* Retorna o slot atualmente selecionado para save states. */
         int getSaveSlot() const { return saveSlot; }
 
+        void initializeProfiles(std::filesystem::path directory = {});
+        bool performProfile(ProfileAction action, ProfileScope scope);
+
         enum class AutoLoadScope
         {
             Global,
@@ -483,7 +488,8 @@ namespace R2NES::Core
             cartLoaded = loaded;
             romRegion = loaded ? region : RomRegion::Unknown;
             gameAutoLoadKey = loaded && !romHash.empty() ? "auto_load_last_state_" + romHash : "";
-            this->createMenu(); // Recria o menu para atualizar o estado do item Unload
+            selectGameProfile(loaded ? romHash : "");
+            this->createMenu();
         }
 
         /* Desmarca a Zapper no menu, caso esteja marcada. */
@@ -563,9 +569,19 @@ namespace R2NES::Core
         }
 
     private:
+        void renderProfilesMenu();
+        void selectGameProfile(const std::string &hash);
+        Profile captureProfile() const;
+        void applyProfile(const Profile &profile);
+        void syncRegionPreference();
+        std::optional<ProfileStore> profiles;
+        std::optional<Profile> beforeGameProfile;
+        std::optional<std::pair<ProfileAction, ProfileScope>> pendingProfile;
+        bool preferredPal = false;
+        bool emulatorZapper = false;
         void applyVSync(bool enabled);
         bool createRenderer(const char *driver, const char *caption);
-        void applyPendingRenderer();
+        void applyPendingRenderer(bool persist = true);
         void detachGui();
         void releaseVideo();
 
@@ -647,12 +663,6 @@ namespace R2NES::Core
         SpritesCallback spritesCallback = nullptr;
         RegionCallback regionCallback = nullptr;
         RomRegion romRegion = RomRegion::Unknown;
-        enum class RegionMode
-        {
-            Auto,
-            Ntsc,
-            Pal
-        };
         RegionMode regionMode = RegionMode::Auto;
         CPUOverclockCallback cpuOverclockCallback = nullptr;
         std::function<VsSystem *()> vsMenuCallback;
