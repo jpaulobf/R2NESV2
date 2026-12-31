@@ -541,6 +541,99 @@ static void testBatteryPersistence(Window &window)
     check(console.cpuRead(0x6000) == 0xA5, "Battery did not survive unload and reload");
     manager.unloadRom(console, window);
 }
+static void testProfiles(Window &window, SDL_Window *native, const uint32_t *pixels)
+{
+    namespace fs = std::filesystem;
+    constexpr auto emulator = ProfileScope::Emulator, game = ProfileScope::Game;
+    const fs::path directory = "profiles-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    window.setCartLoaded(false);
+    window.initializeProfiles(directory);
+    const auto shortcut = [&](SDL_Keycode key)
+    {
+        pushKey(native, SDL_EVENT_KEY_DOWN, key, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+        pushKey(native, SDL_EVENT_KEY_UP, key, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+        poll(window);
+    };
+    shortcut(SDLK_G);
+    check(!fs::exists(directory), "Saved game profile without a cartridge");
+    window.setSound(false);
+    shortcut(SDLK_E);
+    check(window.performProfile(ProfileAction::ToggleAuto, emulator), "Enable startup profile");
+    window.setSound(true);
+    window.initializeProfiles(directory);
+    check(!window.isSoundEnabled(), "Startup profile ignored");
+
+    window.setCartLoaded(true, "BABE5C1C");
+    window.setSound(true);
+    window.setRewind(true);
+    shortcut(SDLK_G);
+    ProfileStore store(directory);
+    store.selectGame("BABE5C1C");
+    auto saved = store.restore(game);
+    check(saved.sound && saved.rewind && !store.restore(emulator).sound, "Profile scopes collided");
+    saved.region = RegionMode::Pal;
+    saved.volumes[4] = 37;
+    saved.keys[1][0] = SDLK_Q;
+    saved.overclock = true;
+    saved.multiplierPercent = 165;
+    store.save(saved, game);
+    check(window.performProfile(ProfileAction::Restore, emulator), "Restore emulator");
+    check(window.performProfile(ProfileAction::ToggleAuto, game), "Enable game profiles");
+    check(ProfileStore(directory).automatic(game), "Game preference not persisted");
+    int volume = -1;
+    bool pal = false, overclock = false;
+    R2Keyboard::Mapping keys{};
+    window.setVolumeCallback([&](size_t i, int v)
+                             { if (i == 4) volume = v; });
+    window.setRegionCallback([&](bool enabled)
+                             { pal = enabled; });
+    window.setCPUOverclockCallback([&](bool enabled, float factor)
+                                   { overclock = enabled && factor == 1.65f; });
+    window.setKeyboardMappingCallback([&](const auto &mapping)
+                                      { keys = mapping; });
+    window.setCartLoaded(true, "BABE5C1C", RomRegion::Ntsc);
+    check(!pal && window.isSoundEnabled() && volume == 37 && overclock && keys == saved.keys,
+          "Game profile failed to apply or overrode fixed NTSC");
+    window.setCartLoaded(true, "12345678");
+    check(!window.isSoundEnabled() && !overclock && volume == 100, "Game settings leaked to another ROM");
+    window.setCartLoaded(true, "BABE5C1C", RomRegion::Multi);
+    check(pal && window.isRewindEnabled(), "Multi-region preference not applied");
+    store.selectGame("12345678");
+    saved.region = RegionMode::Auto;
+    saved.volumes[4] = 62;
+    store.save(saved, game);
+    window.setCartLoaded(true, "12345678");
+    check(!pal && volume == 62, "Switch between two game profiles");
+    window.setCartLoaded(false);
+    check(!pal && !window.isSoundEnabled(), "Unload did not restore original session");
+
+    store.selectGame("BABE5C1C");
+    std::ofstream(directory / "games" / "BABE5C1C.ini", std::ios::app) << "bad";
+    window.setCartLoaded(true, "BABE5C1C");
+    check(!window.isSoundEnabled() && !pal, "Corrupt profile changed session");
+    check(window.performProfile(ProfileAction::Delete, game) && !store.exists(game), "Delete game");
+    check(window.performProfile(ProfileAction::Defaults, emulator) && window.isSoundEnabled() &&
+              store.exists(emulator),
+          "Factory defaults changed stored profile");
+    auto *menu = openMenu(window, pixels, "Profiles");
+    ImGui::ActivateItemByID(menu->GetID("Emulator Profile"));
+    window.render(pixels, 60.0f);
+    auto *submenu = ImGui::FindWindowByName("###Menu_01");
+    check(submenu && submenu->Active, "Emulator Profile submenu missing");
+    ImGui::ActivateItemByID(submenu->GetID("Restore Profile"));
+    window.render(pixels, 60.0f);
+    poll(window);
+    check(!window.isSoundEnabled(), "Profile menu did not restore settings");
+    check(window.performProfile(ProfileAction::Delete, emulator) && !ProfileStore(directory).automatic(emulator),
+          "Delete left startup restore enabled");
+    window.setVolumeCallback({});
+    window.setRegionCallback({});
+    window.setCPUOverclockCallback({});
+    window.setKeyboardMappingCallback({});
+    window.setCartLoaded(false);
+    fs::remove_all(directory);
+}
+
 static void testAutoLoad(Window &window)
 {
     namespace fs = std::filesystem;
@@ -839,6 +932,7 @@ int main(int argc, char **argv)
             testVideoFilters(window, pixels.data());
             testRenderMenu(window, mainWindow, pixels.data());
             testWorker(window);
+            testProfiles(window, mainWindow, pixels.data());
             window.setCartLoaded(true);
             window.setRomFile("game-%08x-%n.nes");
             window.render(pixels.data(), 60.0f);
