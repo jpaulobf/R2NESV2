@@ -104,6 +104,31 @@ int main(int argc, char **argv)
             std::ostringstream afterLegacy;
             check(nes.saveState(afterLegacy) && afterLegacy.str() == old.str(), "legacy NTSC state changed console");
         }
+        auto vsRom = rom;
+        vsRom[6] = 0x38;
+        vsRom[7] = 0x61;
+        auto arcade = std::make_shared<Cartridge>(vsRom);
+        nes.setPAL(true);
+        check(nes.insertCartridge(arcade) && !nes.isPAL(), "Vs. did not override PAL");
+        nes.reset();
+        nes.setPAL(true);
+        frame(nes);
+        const auto vsFrame = frame(nes);
+        check(!nes.isPAL() && vsFrame >= 29780 && vsFrame <= 29782, "Vs. NTSC frame length");
+        check(!nes.insertCartridge(std::shared_ptr<Cartridge>{}) && !nes.isPAL(), "failed load changed region");
+        check(nes.insertCartridge(path.string()) && nes.isPAL(), "direct swap lost PAL");
+        nes.reset();
+        frame(nes);
+        const auto restoredFrame = frame(nes);
+        check(restoredFrame == 33247 || restoredFrame == 33248, "PAL timing not restored");
+        check(nes.insertCartridge(arcade) && !nes.isPAL(), "second Vs. load");
+        nes.unload();
+        check(nes.isPAL(), "unload lost PAL");
+        nes.setPAL(false);
+        check(nes.insertCartridge(arcade), "Vs. load from NTSC");
+        nes.setPAL(true);
+        nes.unload();
+        check(!nes.isPAL(), "blocked PAL request changed preference");
         std::cout << "Region timing tests passed\n";
         return 0;
     }

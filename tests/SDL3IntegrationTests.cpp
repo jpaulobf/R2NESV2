@@ -59,16 +59,74 @@ static void pushKey(SDL_Window *window, SDL_EventType type, SDL_Keycode key, SDL
     check(SDL_PushEvent(&event), "Could not push keyboard event");
 }
 
-static ImGuiWindow *openDisplay(Window &window, const uint32_t *pixels)
+static ImGuiWindow *openMenu(Window &window, const uint32_t *pixels, const char *label)
 {
     window.render(pixels, 60.0f);
     auto *bar = ImGui::FindWindowByName("##MainMenuBar");
     check(bar && bar->Active, "Main menu bar missing");
-    ImGui::ActivateItemByID(ImHashStr("Display", 0, bar->GetID("##MenuBar")));
+    ImGui::ActivateItemByID(ImHashStr(label, 0, bar->GetID("##MenuBar")));
     window.render(pixels, 60.0f);
     auto *menu = ImGui::FindWindowByName("###Menu_00");
-    check(menu && menu->Active, "Display menu did not open");
+    check(menu && menu->Active, label);
     return menu;
+}
+
+static ImGuiWindow *openDisplay(Window &window, const uint32_t *pixels)
+{
+    return openMenu(window, pixels, "Display");
+}
+
+static void testSystemMenu(Window &window, const uint32_t *pixels)
+{
+    VsSystem cabinet("98E3C75A", false, 0, 0, false);
+    VsSystem *active = nullptr;
+    window.setVsMenuCallback([&]
+                             { return active; });
+    const auto verify = [&](bool loaded, bool enabled)
+    {
+        window.setCartLoaded(loaded);
+        auto *systemMenu = openMenu(window, pixels, "System");
+        const auto id = systemMenu->GetID("Vs. System");
+        check(ImGui::GetCurrentContext()->MenusIdSubmittedThisFrame.contains(id), "Vs. System hidden");
+        ImGui::ActivateItemByID(id);
+        window.render(pixels, 60.0f);
+        auto *submenu = ImGui::FindWindowByName("###Menu_01");
+        check(bool(submenu && submenu->Active) == enabled, "Wrong Vs. System availability");
+        if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
+            ImGui::ClosePopupToLevel(0, true);
+    };
+    std::vector<bool> changes;
+    window.setRegionCallback([&](bool pal)
+                             { changes.push_back(pal); });
+    const auto selectRegion = [&](const char *label)
+    {
+        auto *systemMenu = openMenu(window, pixels, "System");
+        ImGui::ActivateItemByID(systemMenu->GetID("Region"));
+        window.render(pixels, 60.0f);
+        auto *region = ImGui::FindWindowByName("###Menu_01");
+        check(region && region->Active, "System > Region missing");
+        ImGui::ActivateItemByID(region->GetID(label));
+        window.render(pixels, 60.0f);
+        if (active && std::strcmp(label, "PAL") == 0)
+            check(!ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Disabled PAL closed menu");
+        if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
+            ImGui::ClosePopupToLevel(0, true);
+    };
+    verify(false, false);
+    verify(true, false);
+    selectRegion("PAL");
+    check(changes == std::vector<bool>{true}, "PAL unavailable for home console");
+    active = &cabinet;
+    verify(true, true);
+    selectRegion("NTSC");
+    selectRegion("PAL");
+    check(changes.size() == 1, "Vs. region menu changed timing");
+    verify(false, false);
+    active = nullptr;
+    selectRegion("NTSC");
+    check(changes == std::vector<bool>({true, false}), "PAL choice lost after Vs. unload");
+    window.setRegionCallback({});
+    window.setVsMenuCallback({});
 }
 
 static void testVideoFilters(Window &window, const uint32_t *pixels)
@@ -464,6 +522,77 @@ static void testBatteryPersistence(Window &window)
     check(console.cpuRead(0x6000) == 0xA5, "Battery did not survive unload and reload");
     manager.unloadRom(console, window);
 }
+static void testAutoLoad(Window &window)
+{
+    namespace fs = std::filesystem;
+    using Scope = Window::AutoLoadScope;
+    const std::string prefix = "auto-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    fs::create_directories("savestates");
+    const auto makeGame = [&](char id)
+    {
+        std::vector<uint8_t> rom(16 + 16384);
+        std::memcpy(rom.data(), "NES\x1a", 4);
+        rom[4] = 1;
+        rom[16] = id;
+        const auto path = prefix + id + ".nes";
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+        return path;
+    };
+    const auto first = makeGame('a'), second = makeGame('b');
+    NES nes;
+    R2NES::System::GameStateManager manager;
+    auto &clock = nes.getBus().systemClockCounter;
+    const auto load = [&](const std::string &path)
+    {
+        check(manager.loadRom(path, nes, window), "Auto-load ROM rejected");
+    };
+    const auto save = [&](int slot, unsigned ticks)
+    {
+        clock = ticks;
+        window.setSaveSlot(slot);
+        window.setSave(true);
+        manager.handleSaveLoadState(nes, window);
+    };
+
+    check(!window.canSetGameAutoLoad() && !window.setAutoLoad(Scope::CurrentGame, true), "No game selected");
+    check(window.setAutoLoad(Scope::Global, false), "Disable global auto-load");
+    load(first);
+    check(window.setAutoLoad(Scope::CurrentGame, false), "Disable game auto-load");
+    save(3, 300);
+    save(2, 200);
+    const auto slot = fs::path("savestates") / (prefix + "a.3.sav");
+    fs::last_write_time(slot, fs::file_time_type::clock::now() - std::chrono::hours(1));
+    window.setSaveSlot(1);
+    load(first);
+    check(clock == 0 && window.getSaveSlot() == 1, "Loaded while disabled");
+    check(window.setAutoLoad(Scope::CurrentGame, true) && clock == 0, "Toggle loaded immediately");
+    load(first);
+    check(clock == 200 && window.getSaveSlot() == 2, "Newest slot not selected");
+    manager.reset(nes, window);
+    check(clock == 0, "Reset restored a state");
+    load(second);
+    check(!window.shouldAutoLoad(), "Game preference leaked");
+    save(1, 100);
+    load(second);
+    check(clock == 0, "Second game unexpectedly restored");
+    manager.unloadRom(nes, window);
+    check(window.setAutoLoad(Scope::Global, true) && !window.shouldAutoLoad(), "Global without ROM");
+    load(second);
+    check(clock == 100 && !window.canSetGameAutoLoad(), "Global auto-load");
+    load(first);
+    check(clock == 200 && !window.setAutoLoad(Scope::CurrentGame, false), "Global did not lock game option");
+    check(window.setAutoLoad(Scope::Global, false) && window.shouldAutoLoad(), "Lost per-game selection");
+    check(!manager.loadRom("missing.zip", nes, window) && window.shouldAutoLoad(), "Failed open lost preference");
+    std::ofstream(slot, std::ios::binary) << "invalid";
+    fs::last_write_time(slot, fs::file_time_type::clock::now() + std::chrono::hours(1));
+    window.setSaveSlot(1);
+    load(first);
+    check(clock == 0 && window.getSaveSlot() == 1, "Invalid newest state affected startup");
+    check(window.setAutoLoad(Scope::CurrentGame, false), "Clear game auto-load");
+    manager.unloadRom(nes, window);
+}
+
 static void testGamepads(Window &window)
 {
     std::vector<int> buttons;
@@ -661,6 +790,7 @@ int main(int argc, char **argv)
             testAudio();
             testInvalidRomPreservesSession(window);
             testBatteryPersistence(window);
+            testAutoLoad(window);
             testGamepads(window);
             testViewers(window);
             window.setVSync(false);
@@ -686,6 +816,7 @@ int main(int argc, char **argv)
                 check(width == baseWidth * scale && height == baseHeight * scale,
                       "Ctrl+number did not apply the requested window scale");
             }
+            testSystemMenu(window, pixels.data());
             testVideoFilters(window, pixels.data());
             testRenderMenu(window, mainWindow, pixels.data());
             testWorker(window);
