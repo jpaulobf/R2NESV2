@@ -118,6 +118,56 @@ unfiltered PPU A12 IRQ edges, state restoration and NES 2.0 header validation.
 The optional ROM argument runs a 600-frame smoke test with save/load. This
 implementation supports submapper 0; submapper 1 is rejected.
 
+## Mapper 99 (Vs. System)
+
+`mapper099-tests` uses synthetic iNES and NES 2.0 images to check bit 2 of
+`$4016`, controller strobe independence, four-screen nametables, empty sockets,
+ROM protection, reset, state restoration and truncated images. It covers
+8–40 KiB of PRG in 8 KiB steps, including the padded 48 KiB iNES layout for
+Vs. Gumshoe, and 8 or 16 KiB of CHR-ROM. The mapper exposes 2 KiB of mirrored
+work RAM for Vs. images, including old iNES headers without a RAM size.
+
+Two legacy single-side iNES dumps use 2 KiB of shared RAM and simulated
+responses on release of OUT1. Balloon Fight (CRC `D699AE69`) uses startup
+and frame acknowledgements. Baseball (CRC `F11649E5`) uses a single CHR
+image, interleaved input data and a simulated ready signal after about three
+seconds. These approximations run one CPU. They do not emulate a second
+screen or validate multiplayer timing.
+
+Pass either or both ZIP paths to `mapper099-tests` to run 1,800 frames per
+image with a save/load round trip and sample the video every 30 frames.
+A second run checks video after inserting a coin with Select and pressing
+Start on controller 1.
+
+## Vs. UniSystem
+
+`vs-system-tests` checks legacy Mario profiles, NES 2.0 header priority, both
+coin contacts, service and DIP bits, player wiring, serial gun input, the
+coin meter, RAM, RGB output, 2C05 registers and switching back to a home NES.
+It also exercises Vs. MMC1, Sunsoft-3, VRC1 and Namco 108 boards. These
+tests use synthetic ROMs. They do not contain or boot Vs. Super Mario Bros.
+
+Optional paths to local NES or ZIP files run the same core through a coin,
+save/load and Start sequence. The test allows the Konami startup checks to
+finish before inserting a coin. A multicolor frame is a smoke test only.
+
+| Local image | Payload CRC32 | Board | Observed after Start |
+|---|---|---|---|
+| The Goonies | `74F713B4` | Vs. VRC1 | First stage |
+| Stroke & Match Golf | `9768E5E0` | 99 | Golf course |
+| Vs. Castlevania | `FFBEF374` | UxROM | First stage |
+| Vs. TKO Boxing | `52C501D0` | Namco 108 | Training screen |
+
+Legacy board corrections apply in memory. An explicit NES 2.0 Vs. header
+selects the PPU and cabinet hardware. The panel settings are operator
+preferences and remain independent of emulated register save states.
+Create new Vs. states after upgrading from the initial mapper-only build.
+
+Hardware references include [NESdev Vs. System](https://www.nesdev.org/wiki/Vs._System),
+[NES 2.0](https://www.nesdev.org/wiki/NES_2.0), [RGB palettes](https://www.nesdev.org/wiki/PPU_palettes),
+[Mesen cartridge metadata](https://github.com/SourMesen/Mesen2/blob/master/UI/Dependencies/MesenNesDB.txt)
+and [MAME cabinet definitions](https://github.com/mamedev/mame/blob/master/src/mame/nintendo/vsnes.cpp).
+
 ## Mapper 210 (Namco 175/340)
 
 `mapper210-tests` covers PRG and CHR banks, mirroring, RAM protection,
