@@ -234,6 +234,7 @@ namespace R2NES::Core
         nes->setSpritesEnabled(this->spritesEnabled);
 
         nes->getApu().setAudioSampleRate(static_cast<float>(audioManager->getSampleRate()));
+        window->initializeProfiles();
     }
 
     // Delega a mudança de VSync à janela, que atualiza o estado pelo callback registrado.

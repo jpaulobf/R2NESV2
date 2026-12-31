@@ -102,7 +102,7 @@ namespace R2NES::Core
     }
 
     // Executa fora do frame do ImGui e antes de iniciar o próximo lote de emulação.
-    void Window::applyPendingRenderer()
+    void Window::applyPendingRenderer(bool persist)
     {
         if (pendingRenderer.empty() || currentDisplayMode != DisplayMode::WINDOWED)
             return;
@@ -124,7 +124,7 @@ namespace R2NES::Core
             if (displayTransitionCallback)
                 displayTransitionCallback();
         }
-        if (!gpu)
+        if (persist && !gpu)
             configManager.setValue("renderer", cpuRenderer);
     }
 }

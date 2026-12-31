@@ -23,10 +23,7 @@ namespace R2NES::Core
                 if (ImGui::MenuItem(label, nullptr, selected == mode, enabled) && selected != mode)
                 {
                     regionMode = mode;
-                    const bool nextPal = mode == RegionMode::Pal;
-                    // Auto and manual NTSC use the same fallback. Keep the current frame and rewind history.
-                    if (regionCallback && nextPal != pal)
-                        regionCallback(nextPal);
+                    syncRegionPreference();
                 }
             };
             option("Auto", RegionMode::Auto);
