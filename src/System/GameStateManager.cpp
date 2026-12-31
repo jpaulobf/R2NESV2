@@ -11,6 +11,46 @@
 
 namespace
 {
+    std::filesystem::path statePath(const std::string &romPath, int slot)
+    {
+        namespace fs = std::filesystem;
+        return fs::path("savestates") / (fs::path(romPath).stem().string() + "." + std::to_string(slot) + ".sav");
+    }
+
+    bool restoreSlot(R2NES::Core::NES &nes, const std::string &romPath, int slot)
+    {
+        const auto path = statePath(romPath, slot);
+        std::ifstream input(path, std::ios::binary);
+        if (!input || !nes.loadState(input))
+        {
+            std::cerr << "GameStateManager: Could not load state " << path << std::endl;
+            return false;
+        }
+        std::cout << "GameStateManager: State loaded from " << path << std::endl;
+        return true;
+    }
+
+    int latestSlot(const std::string &romPath)
+    {
+        namespace fs = std::filesystem;
+        int latest = 0;
+        fs::file_time_type newest{};
+        for (int slot = 1; slot <= 3; ++slot)
+        {
+            const auto path = statePath(romPath, slot);
+            std::error_code error;
+            if (!fs::is_regular_file(path, error))
+                continue;
+            const auto modified = fs::last_write_time(path, error);
+            if (!error && (!latest || modified > newest))
+            {
+                latest = slot;
+                newest = modified;
+            }
+        }
+        return latest;
+    }
+
     void append32(std::vector<unsigned char> &bytes, uint32_t value)
     {
         for (int shift = 24; shift >= 0; shift -= 8)
@@ -98,6 +138,8 @@ namespace R2NES::System
         nes.getBus().cheats.load(cheats, cheatPath.string());
         window.uncheckZapperMenu();
         nes.getJoysticks().port2Device = Core::IO::DeviceType::Gamepad;
+        if (const auto *vs = nes.getBus().cart->vsSystem(); vs && vs->gun)
+            window.useZapperOn();
         cachedDisassembly.clear();
 
         currentRomPath = path;
@@ -116,6 +158,14 @@ namespace R2NES::System
         }
         nes.reset();
 
+        window.resetSaveLoadFlags();
+        window.setCartLoaded(true, nes.getBus().cart->getRomHash());
+        if (window.shouldAutoLoad())
+        {
+            const int slot = latestSlot(currentRomPath);
+            if (slot && restoreSlot(nes, currentRomPath, slot))
+                window.setSaveSlot(slot);
+        }
         window.setPaused(false);
 
         // Gera o disassembly apenas uma vez no carregamento
@@ -124,7 +174,6 @@ namespace R2NES::System
 
         window.clearSelectedPath();
         window.setRomFile(nes.isCartridgeLoaded() ? std::filesystem::path(path).filename().string() : "");
-        window.setCartLoaded(nes.isCartridgeLoaded());
         return true;
     }
 
@@ -170,22 +219,18 @@ namespace R2NES::System
         {
             namespace fs = std::filesystem;
 
-            // 1. Prepara o nome do arquivo: [rom].[slot].sav
-            std::string romName = fs::path(currentRomPath).stem().string();
-            std::string slot = std::to_string(window.getSaveSlot());
-
-            fs::create_directories("savestates"); // Garante que a pasta existe
-            std::string filename = "savestates/" + romName + "." + slot + ".sav";
-
+            const int slot = window.getSaveSlot();
             if (window.getIsToSave())
             {
+                const auto filename = statePath(currentRomPath, slot);
+                fs::create_directories(filename.parent_path());
                 std::ofstream output(filename, std::ios::binary);
                 if (output && nes.saveState(output) && output.flush())
                 {
                     std::cout << "GameStateManager: State saved to " << filename << std::endl;
                     const char *basePath = SDL_GetBasePath();
                     const fs::path directory = (basePath ? fs::path(basePath) : fs::current_path()) / "savestate-thumbs";
-                    const fs::path thumbnail = directory / (romName + "." + slot + ".png");
+                    const fs::path thumbnail = directory / (filename.stem().string() + ".png");
                     std::error_code error;
                     fs::create_directories(directory, error);
                     if (error || !saveThumbnail(thumbnail, nes.getPpu().getFrameBuffer()))
@@ -197,14 +242,7 @@ namespace R2NES::System
                 }
             }
             else if (window.getIsToLoad())
-            {
-                std::ifstream input(filename, std::ios::binary);
-                if (input && nes.loadState(input))
-                {
-                    std::cout << "GameStateManager: State loaded from " << filename << std::endl;
-                    stateLoaded = true;
-                }
-            }
+                stateLoaded = restoreSlot(nes, currentRomPath, slot);
 
             window.resetSaveLoadFlags();
         }

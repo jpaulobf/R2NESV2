@@ -44,6 +44,10 @@ namespace R2NES::Core
 
         // ----------------------  Callbacks ------------------------------------//
         // Expõe apenas os dados do menu; o acesso ao Bus permanece na Engine.
+        window->setVsMenuCallback([this]() -> VsSystem *
+                                  {
+            const auto &cart = nes->getBus().cart;
+            return cart ? cart->vsSystem() : nullptr; });
         window->setCheatMenuCallback([this]()
                                      {
                                          Window::CheatMenuState state;
@@ -178,7 +182,6 @@ namespace R2NES::Core
         window->setRegionCallback([this](bool pal)
                                   {
                                       nes->setPAL(pal);
-                                      targetUPS = pal ? 50.00698 : 59.94;
                                       clearRewindStates();
                                       resetPlaybackTiming(); });
         window->setCPUOverclockCallback([this](bool enabled, float multiplier)
@@ -657,6 +660,7 @@ namespace R2NES::Core
 
     void Engine::resetPlaybackTiming(bool invalidateRewind)
     {
+        targetUPS = nes->isPAL() ? 50.00698 : 59.94;
         audioManager->clearQueuedAudio();
         nes->getApu().clearPendingSamples();
         residualTime = 0.0;
@@ -780,7 +784,7 @@ namespace R2NES::Core
         // Se o Palette Viewer estiver aberto, envia os dados da PPU
         if (window->isPaletteViewerOpen())
         {
-            window->updatePaletteViewer(nes->getPpu().getPaletteTable(), nes->getPpu().getSystemPalette());
+            window->updatePaletteViewer(nes->getPpu().getPaletteTable(), nes->getPpu().activePalette());
         }
 
         // Se o RamViewer estiver aberto, atualiza-o
