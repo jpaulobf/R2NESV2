@@ -2,6 +2,68 @@
 
 Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 
+## [1.7.7] - 2026-12-31
+
+### Adicionado
+
+- **System → Region → Auto** detecta NTSC ou PAL ao abrir uma ROM, inclusive dentro de um ZIP. O menu mostra a região detectada e bloqueia a troca em jogos de região única. ROMs multirregião, sem indicação confiável ou marcadas como Dendy permitem escolher NTSC ou PAL manualmente.
+- Suporte ao mapper 15, com ajustes para *Bio Hazard*, *Doraemon*, *Phantasy Star 2* e *Pokémon Gold*.
+- Suporte ao mapper 164, usado por *Darkseed* e *Final Fantasy V*, com modo gráfico de 1 bit por pixel e EEPROM de 512 bytes para salvar partidas.
+- Suporte ao mapper 228, usado por *Cheetah Men II* e *Action 52*. A placa de *Action 52* foi validada com testes sintéticos.
+- As cinco ROMs individuais de interrupções de Blargg passaram a integrar a suíte automática quando disponíveis.
+
+### Corrigido
+
+- A CPU agora verifica a IRQ no ciclo correto das instruções de desvio. O teste `5-branch_delays_irq` passou, inclusive nos desvios que cruzam uma página de memória.
+- Corrigidos dois travamentos de *Bio Hazard* durante a inicialização e o retorno de uma interrupção após a troca de banco.
+- Corrigido o travamento de *Phantasy Star 2* após a tela de título. A troca de espelhamento preserva o banco de código em execução.
+
+### Documentação
+
+- README simplificado, com guias separados para [jogar e configurar](docs/PLAYING.md), [compilar o emulador](docs/BUILDING.md) e [consultar detalhes técnicos](docs/TECHNICAL.md).
+
+## [1.7.5] - 2026-12-31
+
+### Adicionado
+
+- Suporte ao **Nintendo Vs. UniSystem**, incluindo o mapper 99 e variantes de placas de arcade. O menu **System → Vs. System** permite ajustar os interruptores DIP, os controles e a paleta RGB. Pressione **Select** para inserir uma ficha e **Start** para jogar.
+- Opção de retomar automaticamente o save state mais recente, para todos os jogos ou apenas para a ROM aberta. As duas opções ficam no menu **File** e começam desativadas.
+- Suporte aos mappers 10 (MMC4), 16 (Bandai FCG), 64 (RAMBO-1), 68 (Sunsoft-4) e 118 (TxSROM), além de melhorias no mapper 9 (MMC2).
+- Novo [testador de ROMs](docs/RomTester.md) para verificar uma coleção sem abrir a interface gráfica. O relatório HTML inclui capturas de tela e filtros para localizar jogos que precisam de revisão.
+
+### Alterado
+
+- A seleção de região passou de **Display → Console Region** para **System → Region**. Jogos Vs. usam NTSC automaticamente.
+
+## [1.6.6] - 2026-12-30
+
+### Corrigido
+
+- A Zapper passou a considerar o brilho e o tempo de exposição à luz durante a varredura da tela. A mira e o gatilho são liberados quando o mouse sai da janela ou o emulador perde o foco.
+- Ajustes na renderização por GPU e na leitura dos gráficos de sprites extras com **Unlimited Sprites** ativado.
+
+### Desempenho
+
+- Reduzido o trabalho por ciclo nas leituras de memória, nas notificações aos mappers e na renderização de sprites. As medições estão no [relatório de desempenho](docs/FRAME_BENCHMARK.md).
+
+## [1.6.0] - 2026-12-30
+
+### Adicionado
+
+- **Display → Render** permite trocar o renderizador e memoriza a escolha. Se a troca falhar, o emulador mantém o renderizador anterior.
+- No Windows, **Display → Render with GPU** permite usar DirectX 12 para compor a imagem e aplicar os cinco presets de shaders.
+- **Display → Integer Scaling** centraliza a imagem e amplia os pixels em múltiplos inteiros.
+- Atalho **Ctrl+O** para abrir uma ROM.
+
+### Corrigido
+
+- Corrigida a seleção dos bancos gráficos na versão UNIF de *75 Bingo* com CRC `D04A40E6`.
+- O pacote de lançamento para Windows passou a abrir o emulador sem uma janela de console adicional.
+
+## [1.5.0.1] - 2026-11-16
+
+- Corrigida a identificação da versão 1.5.0 na compilação e no título da janela.
+
 ## [1.5.0] - 2026-11-16
 
 ### Adicionado
@@ -20,12 +82,14 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 
 ## [1.4.0] - 2026-11-15
 
+### Mappers
+
 - Suporte inicial ao Mapper 211: nametables, latches CHR e save states, testado com duas ROMs J.Y. Company.
 - Suporte ao Mapper 51: modos de bancos PRG, janela em $6000, CHR-RAM, espelhamento e save states; testado com a coletânea 11-in-1 Ball Games.
 - Suporte ao Mapper 58: bancos PRG/CHR e espelhamento pelo endereço, com save state e teste da coletânea 118-in-1.
 - Suporte aos Mappers 202 e 212: seleção de bancos pelo endereço, espelhamento H/V e save states. A variante 202 aceita o dump de 56 KiB de CHR; o 212 expõe a leitura de identificação com contatos de menu fixados em zero. Testes sintéticos e inicialização de uma coletânea de cada placa, com seleção e restauração, passaram.
 
-## [1.4.0] - 2026-11-15
+### Precisão da emulação
 
 - PPU: uma leitura de `$2007` que coincide com ALE usa o dado anterior do barramento como byte baixo do endereço buscado. `ALE + Read` passou e o AccuracyCoin alcançou 147/147, sem regressões. Testes cobrem colisão estável, dot vizinho e restauração; o formato dos save states não mudou.
 - PPU: em NTSC, leituras de `$2007` durante rendering podem preencher o buffer com uma busca posterior da PPU; a primeira busca fictícia de sprites usa o endereço anterior à cópia horizontal. `$2007 Stress Test` passou e o AccuracyCoin avançou de 145 para 146/147, sem regressões. Testes cobrem temporização e restauração; os estados `R2Na`/`R2Nb` não aceitam versões anteriores.
