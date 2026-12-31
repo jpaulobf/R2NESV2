@@ -15,7 +15,7 @@ R2NES V2 is a NES emulator written in C++17, using SDL3 and Dear ImGui. It runs 
 - Cycle-based CPU bus accesses synchronized with the PPU, including interrupt and DMA timing.
 - Background and sprite rendering, scrolling, Sprite 0 Hit, selectable palettes and scanlines, and detailed PPU register and OAM behavior.
 - Pulse, triangle, noise, and DMC audio, with individual channel controls, plus Sunsoft 5B expansion audio.
-- Selectable NTSC and PAL console timing under **Display → Console Region**; changing region resets the console.
+- Selectable NTSC and PAL console timing under **System → Region**. Changing region resets the console.
 - Emulation runs on a dedicated thread while the main thread presents a snapshot of the previous frame.
 - **Display → Render** switches between Software, DirectX 11, OpenGL and Vulkan. Windows defaults to DirectX 11. Linux uses SDL's default. R2NES remembers your selection. If a switch fails, the current renderer stays active.
 - On Windows, **Display → Render with GPU** uses a DirectX 12 compute shader to combine background and sprites, select palette colors and apply scanlines. It starts off. Disable it to return to the previous renderer. PPU timing, mapper accesses, Sprite 0 Hit and Zapper detection stay on the CPU. All five shader presets run directly on the DirectX 12 output texture, without a frame readback to the CPU.
@@ -31,7 +31,7 @@ ROM images are limited to 64 MiB and ZIP archives to 128 MiB. ZIP loading
 supports stored and DEFLATE entries, including data descriptors, and checks
 sizes and CRC. Encrypted, multi-disk and ZIP64 archives are not supported.
 
-Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 16, 23, 27, 40, 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 118, 147, 150, 187, 189, 202, 210, 211, and 212**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
+Implemented mapper IDs: **0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 16, 23, 27, 40, 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 99, 118, 147, 150, 187, 189, 202, 210, 211, and 212**. Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M`, and `Sachen-74LS374N`. Board variants and supported memory sizes vary; see the [test documentation](tests/README.md).
 
 Recent accuracy work covers CPU interrupts and unofficial instructions, OAM and DMC DMA, APU frame and DMC timing, and PPU register, rendering and sprite evaluation behavior. Regression tests exercise cycle timing, open bus, state restoration and mapper behavior. Optimizations also reduce rewind allocations, repeated CPU instruction classification and PPU bookkeeping; performance gains depend on the game and settings.
 
@@ -59,6 +59,15 @@ Gamepads support directional and action buttons, Start/Back, and turbo controls.
 
 Save states are stored in `savestates/`. Battery saves use `battery/<ROM CRC32>.sav`, relative to the working directory, and are written on ROM replacement, unload, or normal exit. Battery persistence covers mappers 1, 4, 5, 10, 23, 27, 52, 68, 69, 118 and 210 with battery-backed RAM, mapper 16 with serial EEPROM, and explicitly declared mapper 9 RAM extensions. Standard Punch-Out!! has no battery. Read/write failures are shown in the interface.
 
+In **File**, enable **Auto-load Last Save-State (Global)** for all games or
+**Auto-load Last Save-State (Current Game)** for the loaded ROM. Both start
+off. Global temporarily disables the per-game toggle and preserves its value.
+Preferences are stored in `resources/config.ini`, with per-game entries keyed
+by ROM CRC32. Opening a ROM selects and restores the most recently modified
+of its three existing save slots. Ties favor the lowest slot number. Missing
+or invalid states leave the game at startup. Reset always restarts the game.
+Neither option creates a save on exit.
+
 ## Compatibility
 
 R2NES is actively developed. Mapper support and the Accuracy Coin result do not guarantee that every game or hardware behavior is reproduced correctly. The documented Accuracy Coin run targets NTSC; PAL timing and board coverage are not fully validated.
@@ -66,11 +75,18 @@ R2NES is actively developed. Mapper support and the Accuracy Coin result do not 
 - NTSC save states use `R2Na` and PAL states use `R2Nb`. States cannot be exchanged between regions. Older formats are rejected, and earlier emulator versions cannot read the current formats.
 - Unlimited Sprites changes hardware behavior. Disable it when checking normal sprite limits and compatibility.
 - Mapper 23 supports the iNES VRC4-compatible superset and NES 2.0 submappers 1 (VRC4f), 2 (VRC4e) and 3 (VRC2b); see the [test documentation](tests/README.md) for memory limits. Mapper 147 supports the 72-pin latch variant; the JV001 variant is not implemented. Mapper 150 supports the CPU D2 pad setting.
+- Vs. UniSystem games use cabinet inputs, RGB palettes and four-screen VRAM. Mappers 67, 75 and 206 are supported specifically for Vs. boards. The [test documentation](tests/README.md#mapper-99-vs-system) lists the two single-side DualSystem dumps that use simulated replies. Full DualSystem operation remains unsupported.
 - Mapper 27 uses the VRC4 core with direct A0/A1 decoding. Mapper 52 supports the MMC3 multicart variant; mixed CHR-ROM/CHR-RAM submappers are not implemented. Mapper 83 supports single-game submappers 0 and 1, while mapper 91 supports submapper 0. Mapper 210 supports Namco 175 and 340 boards.
 - Known legacy dumps of *Mortal Kombat 2* (CRC `60BFEB0C`) and *Mario 7-in-1* (CRC `68FE207F`) receive content-specific mapper or CHR bank-order corrections. The original ROM and its save identifier are preserved.
 - Video uses SDL3's `SDL_Renderer`. On Windows, Gauss Scanlines, HQ2, ScaleFX, CRT and CRT 3D use Direct3D 12 with **Render with GPU** enabled and Direct3D 11 otherwise.
 
 See the [compatibility list](COMPATIBILITY_LIST.md) for game observations and the [test documentation](tests/README.md) for board details, automated checks, and known limitations.
+
+### Vs. UniSystem
+
+Tap **Select** to insert a coin, release it and press **Start** to play. Each controller has its own coin input. Vs. games automatically use NTSC. PAL is disabled until you unload the Vs. game or switch to a home cartridge, which restores your previous region. Open **System → Vs. System** with a Vs. game loaded to change the DIP switches, service switch, stick assignment or RGB PPU. Settings apply to the loaded cartridge and survive F12. Reloading the ROM restores its defaults.
+
+Vs. Super Mario Bros. sets `98E3C75A` and `7CFF0F84` have named DIP options for coinage, lives, bonus life, timer and continues. Choose **DIP switches → Coinage → Free play** to skip coins. Press **F12** if the game only reads its switches at startup. The usual PPU for these sets is **2C04-0004**.
 
 ## Build from source
 
