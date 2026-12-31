@@ -422,7 +422,7 @@ namespace R2NES::Core
             microCycle = 1;
             cycles = lookup[opcode].cycles;
             // Instruções de dois ciclos fazem polling de IRQ no fetch do opcode.
-            if (cycles == 2 && !isBranchInstruction() && irqLine && GetFlag(I) == 0)
+            if (cycles == 2 && irqLine && GetFlag(I) == 0)
                 interruptRequested = true;
             finishCycle();
             return 1;
@@ -451,13 +451,10 @@ namespace R2NES::Core
         if (!softwareInterrupt && nmiPoll && pendingNmi)
             interruptRequested = true;
 
-        // O nível IRQ é amostrado no penúltimo ciclo da instrução, antes
-        // de avançar a PPU para os dots seguintes. Branches fazem um polling
-        // no ciclo do deslocamento e outro ao cruzar a página.
-        const bool irqPoll = branch
-                                 ? (microCycle == 1 || (pageCrossed && cycles == 1))
-                                 : cycles == 2;
-        if (!softwareInterrupt && irqPoll && irqLine && GetFlag(I) == 0)
+        // O branch já amostrou IRQ no fetch. Ao ler o deslocamento, só
+        // o cruzamento de página acrescenta dois ciclos e permite outra
+        // amostragem no ciclo 3, antes da correção do byte alto do PC.
+        if (!softwareInterrupt && cycles == 2 && irqLine && GetFlag(I) == 0)
             // O pedido fica latched: desativar a fonte depois do polling
             // não cancela a entrada de IRQ no próximo limite de instrução.
             interruptRequested = true;
