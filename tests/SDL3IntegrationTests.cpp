@@ -71,9 +71,19 @@ static ImGuiWindow *openMenu(Window &window, const uint32_t *pixels, const char 
     return menu;
 }
 
+static ImGuiWindow *openOption(Window &window, const uint32_t *pixels, const char *label)
+{
+    auto *options = openMenu(window, pixels, "Options");
+    ImGui::ActivateItemByID(options->GetID(label));
+    window.render(pixels, 60.0f);
+    auto *menu = ImGui::FindWindowByName("###Menu_01");
+    check(menu && menu->Active, label);
+    return menu;
+}
+
 static ImGuiWindow *openDisplay(Window &window, const uint32_t *pixels)
 {
-    return openMenu(window, pixels, "Display");
+    return openOption(window, pixels, "Display");
 }
 
 static void testSystemMenu(Window &window, const uint32_t *pixels)
@@ -85,12 +95,12 @@ static void testSystemMenu(Window &window, const uint32_t *pixels)
     const auto verify = [&](bool loaded, bool enabled)
     {
         window.setCartLoaded(loaded);
-        auto *systemMenu = openMenu(window, pixels, "System");
+        auto *systemMenu = openOption(window, pixels, "System");
         const auto id = systemMenu->GetID("Vs. System");
         check(ImGui::GetCurrentContext()->MenusIdSubmittedThisFrame.contains(id), "Vs. System hidden");
         ImGui::ActivateItemByID(id);
         window.render(pixels, 60.0f);
-        auto *submenu = ImGui::FindWindowByName("###Menu_01");
+        auto *submenu = ImGui::FindWindowByName("###Menu_02");
         check(bool(submenu && submenu->Active) == enabled, "Wrong Vs. System availability");
         if (!ImGui::GetCurrentContext()->OpenPopupStack.empty())
             ImGui::ClosePopupToLevel(0, true);
@@ -100,10 +110,10 @@ static void testSystemMenu(Window &window, const uint32_t *pixels)
                              { changes.push_back(pal); });
     const auto selectRegion = [&](const char *label)
     {
-        auto *systemMenu = openMenu(window, pixels, "System");
+        auto *systemMenu = openOption(window, pixels, "System");
         ImGui::ActivateItemByID(systemMenu->GetID("Region"));
         window.render(pixels, 60.0f);
-        auto *region = ImGui::FindWindowByName("###Menu_01");
+        auto *region = ImGui::FindWindowByName("###Menu_02");
         check(region && region->Active, "System > Region missing");
         ImGui::ActivateItemByID(region->GetID(label));
         window.render(pixels, 60.0f);
@@ -172,7 +182,7 @@ static void selectRenderer(Window &window, const uint32_t *pixels, const char *l
     auto *display = openDisplay(window, pixels);
     ImGui::ActivateItemByID(display->GetID("Render"));
     window.render(pixels, 60.0f);
-    auto *menu = ImGui::FindWindowByName("###Menu_01");
+    auto *menu = ImGui::FindWindowByName("###Menu_02");
     check(menu && menu->Active, "Render menu did not open");
     ImGui::ActivateItemByID(menu->GetID(label));
     window.render(pixels, 60.0f);
@@ -346,7 +356,7 @@ static void testGpu(Window &window)
         auto *display = openDisplay(window, expected.data());
         ImGui::ActivateItemByID(display->GetID("Shaders"));
         window.render(expected.data(), 60);
-        auto *menu = ImGui::FindWindowByName("###Menu_01");
+        auto *menu = ImGui::FindWindowByName("###Menu_02");
         check(menu && menu->Active, "Shaders menu did not open");
         ImGui::ActivateItemByID(menu->GetID(label));
         check(window.prepareFrame(60), "Shader selection");
@@ -927,6 +937,11 @@ int main(int argc, char **argv)
                 }
                 check(width == baseWidth * scale && height == baseHeight * scale,
                       "Ctrl+number did not apply the requested window scale");
+            }
+            for (const char *label : {"Audio", "Input", "Hacks"})
+            {
+                openOption(window, pixels.data(), label);
+                ImGui::ClosePopupToLevel(0, true);
             }
             testSystemMenu(window, pixels.data());
             testVideoFilters(window, pixels.data());

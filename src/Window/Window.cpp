@@ -625,89 +625,97 @@ namespace R2NES::Core
                 ImGui::EndMenu();
             }
 
-            renderSystemMenu();
-            renderDisplayMenu();
-
-            if (ImGui::BeginMenu("Sound"))
+            if (ImGui::BeginMenu("Options"))
             {
-                const char *labels[] = {"Master Sound", "Pulse 1", "Pulse 2", "Triangle", "Noise", "DMC"};
-                const bool enabled[] = {soundEnabled, pulse1Enabled, pulse2Enabled, triangleEnabled, noiseEnabled, dmcEnabled};
-                const auto setters = {&Window::setSound, &Window::setPulse1, &Window::setPulse2,
-                                      &Window::setTriangle, &Window::setNoise, &Window::setDMC};
-                ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
-                size_t index = 0;
-                for (auto setter : setters)
-                {
-                    if (index)
-                        ImGui::Separator();
-                    ImGui::PushID(static_cast<int>(index));
-                    if (ImGui::MenuItem(labels[index], nullptr, enabled[index]))
-                        (this->*setter)(!enabled[index]);
-                    ImGui::SetNextItemWidth(160.0f);
-                    if (ImGui::SliderInt("Volume", &audioVolumes[index], 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp) && volumeCallback)
-                        volumeCallback(index, audioVolumes[index]);
-                    ImGui::PopID();
-                    ++index;
-                }
-                ImGui::PopItemFlag();
-                ImGui::EndMenu();
-            }
-
-            if (ImGui::BeginMenu("Input"))
-            {
-                if (ImGui::MenuItem("Enable Zapper", nullptr, useZapper))
-                    setUseZapper(!useZapper);
+                renderSystemMenu();
                 ImGui::Separator();
-                if (ImGui::BeginMenu("Player Controller"))
+                renderDisplayMenu();
+
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Audio"))
                 {
-                    for (int player = 1; player <= 2; ++player)
+                    const char *labels[] = {"Master Sound", "Pulse 1", "Pulse 2", "Triangle", "Noise", "DMC"};
+                    const bool enabled[] = {soundEnabled, pulse1Enabled, pulse2Enabled, triangleEnabled, noiseEnabled, dmcEnabled};
+                    const auto setters = {&Window::setSound, &Window::setPulse1, &Window::setPulse2,
+                                          &Window::setTriangle, &Window::setNoise, &Window::setDMC};
+                    ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+                    size_t index = 0;
+                    for (auto setter : setters)
                     {
-                        if (ImGui::BeginMenu(player == 1 ? "Player 1" : "Player 2"))
-                        {
-                            if (ImGui::MenuItem("Keyboard", nullptr, !playerJoystick[player - 1]))
-                                setPlayerJoystick(player, false);
-                            if (ImGui::MenuItem("Joystick", nullptr, playerJoystick[player - 1]))
-                                setPlayerJoystick(player, true);
-                            ImGui::EndMenu();
-                        }
+                        if (index)
+                            ImGui::Separator();
+                        ImGui::PushID(static_cast<int>(index));
+                        if (ImGui::MenuItem(labels[index], nullptr, enabled[index]))
+                            (this->*setter)(!enabled[index]);
+                        ImGui::SetNextItemWidth(160.0f);
+                        if (ImGui::SliderInt("Volume", &audioVolumes[index], 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp) && volumeCallback)
+                            volumeCallback(index, audioVolumes[index]);
+                        ImGui::PopID();
+                        ++index;
                     }
+                    ImGui::PopItemFlag();
                     ImGui::EndMenu();
                 }
-                if (ImGui::MenuItem("Use Y/B Buttons (SNES Style)", nullptr, invertBAYB))
-                    setInvertBAYB(!invertBAYB);
-                ImGui::Separator();
-                if (ImGui::MenuItem("Configure Keyboard..."))
-                    keyboardDialog.open(invertBAYB ? std::array<int, 10>{0, 1, 2, 3, 6, 4, 7, 5, 8, 9}
-                                                   : std::array<int, 10>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
-                                        true);
-                ImGui::EndMenu();
-            }
 
-            if (ImGui::BeginMenu("Hacks"))
-            {
-                if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", fastForwardEnabled))
-                    setFastForward(!fastForwardEnabled);
-                if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", rewindEnabled))
-                    setRewind(!rewindEnabled);
-                if (ImGui::BeginMenu("Rewind Level", rewindEnabled))
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Input"))
                 {
-                    const char *levels[] = {"Light", "Normal", "Precise"};
-                    for (int level = 0; level < 3; ++level)
-                        if (ImGui::MenuItem(levels[level], nullptr, rewindPrecisionLevel == level))
-                            setRewindPrecision(level);
+                    if (ImGui::MenuItem("Enable Zapper", nullptr, useZapper))
+                        setUseZapper(!useZapper);
+                    ImGui::Separator();
+                    if (ImGui::BeginMenu("Player Controller"))
+                    {
+                        for (int player = 1; player <= 2; ++player)
+                        {
+                            if (ImGui::BeginMenu(player == 1 ? "Player 1" : "Player 2"))
+                            {
+                                if (ImGui::MenuItem("Keyboard", nullptr, !playerJoystick[player - 1]))
+                                    setPlayerJoystick(player, false);
+                                if (ImGui::MenuItem("Joystick", nullptr, playerJoystick[player - 1]))
+                                    setPlayerJoystick(player, true);
+                                ImGui::EndMenu();
+                            }
+                        }
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::MenuItem("Use Y/B Buttons (SNES Style)", nullptr, invertBAYB))
+                        setInvertBAYB(!invertBAYB);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Configure Keyboard..."))
+                        keyboardDialog.open(invertBAYB ? std::array<int, 10>{0, 1, 2, 3, 6, 4, 7, 5, 8, 9}
+                                                       : std::array<int, 10>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9},
+                                            true);
                     ImGui::EndMenu();
                 }
+
                 ImGui::Separator();
-                if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, unlimitedSprites))
-                    setUnlimitedSprites(!unlimitedSprites);
-                ImGui::Separator();
-                if (ImGui::MenuItem("Enable CPU Overclock", nullptr, cpuOverclockEnabled))
-                    setCPUOverclock(!cpuOverclockEnabled);
-                ImGui::BeginDisabled(!cpuOverclockEnabled);
-                ImGui::SetNextItemWidth(150.0f);
-                if (ImGui::SliderFloat("CPU Multiplier", &cpuMultiplier, 1.0f, 2.0f, "%.2fx") && cpuOverclockCallback)
-                    cpuOverclockCallback(cpuOverclockEnabled, cpuMultiplier);
-                ImGui::EndDisabled();
+                if (ImGui::BeginMenu("Hacks"))
+                {
+                    if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", fastForwardEnabled))
+                        setFastForward(!fastForwardEnabled);
+                    if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", rewindEnabled))
+                        setRewind(!rewindEnabled);
+                    if (ImGui::BeginMenu("Rewind Level", rewindEnabled))
+                    {
+                        const char *levels[] = {"Light", "Normal", "Precise"};
+                        for (int level = 0; level < 3; ++level)
+                            if (ImGui::MenuItem(levels[level], nullptr, rewindPrecisionLevel == level))
+                                setRewindPrecision(level);
+                        ImGui::EndMenu();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, unlimitedSprites))
+                        setUnlimitedSprites(!unlimitedSprites);
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Enable CPU Overclock", nullptr, cpuOverclockEnabled))
+                        setCPUOverclock(!cpuOverclockEnabled);
+                    ImGui::BeginDisabled(!cpuOverclockEnabled);
+                    ImGui::SetNextItemWidth(150.0f);
+                    if (ImGui::SliderFloat("CPU Multiplier", &cpuMultiplier, 1.0f, 2.0f, "%.2fx") && cpuOverclockCallback)
+                        cpuOverclockCallback(cpuOverclockEnabled, cpuMultiplier);
+                    ImGui::EndDisabled();
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
 
