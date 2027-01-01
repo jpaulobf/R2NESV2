@@ -13,7 +13,7 @@ Play Nintendo Entertainment System games on **Windows and Linux**. Use a keyboar
 1. Download the package for your system and extract it. Keep the included folders beside the executable.
 2. Run `R2NESV2.exe` on Windows or `./R2NESV2` on Linux.
 3. Press **Ctrl+O** and choose your own `.nes`, `.unf`, `.unif` or `.zip` file. The package does not include games.
-4. Press **Enter** to start. Leave **System → Region** on **Auto** to detect NTSC or PAL.
+4. Press **Enter** to start. Leave **Options → System → Region** on **Auto** to detect NTSC or PAL.
 
 ## Quick controls
 
@@ -26,7 +26,7 @@ Play Nintendo Entertainment System games on **Windows and Linux**. Use a keyboar
 | Save / load state | F5 / F6 |
 | Fullscreen | F11 |
 
-Change keys in **Input → Configure Keyboard**. To rewind, turn on **Hacks → Enable Rewind** and hold **Caps Lock**.
+Change keys in **Options → Input → Configure Keyboard**. To rewind, turn on **Options → Hacks → Enable Rewind** and hold **Caps Lock**.
 
 **[Player guide](docs/PLAYING.md)** · [Two players and gamepads](docs/PLAYING.md#set-up-controllers) · [Save and resume](docs/PLAYING.md#save-and-resume) · [Picture settings](docs/PLAYING.md#adjust-the-picture)
 
