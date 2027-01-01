@@ -10,7 +10,7 @@ ZIP archives can be up to 128 MiB. The loader supports stored and DEFLATE entrie
 
 ## Region detection
 
-**System → Region → Auto** reads the ROM header, including the image inside a ZIP. Single-region games lock the timing to NTSC or PAL. Vs. System always uses NTSC. Switching cartridges applies the new ROM’s timing. Unloading restores the previous preference.
+**Options → System → Region → Auto** reads the ROM header, including the image inside a ZIP. Single-region games lock the timing to NTSC or PAL. Vs. System always uses NTSC. Switching cartridges applies the new ROM’s timing. Unloading restores the previous preference.
 
 | Format | Timing field |
 | --- | --- |
@@ -74,7 +74,7 @@ R2NES uses C++17, SDL3 and Dear ImGui. A dedicated thread runs the emulator whil
 
 ### Video and performance
 
-SDL3’s `SDL_Renderer` presents the image. **Display → Render** offers Software, DirectX 11, OpenGL and Vulkan where available. Windows defaults to DirectX 11. Linux uses SDL’s default.
+SDL3’s `SDL_Renderer` presents the image. **Options → Display → Render** offers Software, DirectX 11, OpenGL and Vulkan where available. Windows defaults to DirectX 11. Linux uses SDL’s default.
 
 On Windows, **Render with GPU** starts off. Enabling it uses a DirectX 12 compute shader to combine backgrounds and sprites, select palette colors and apply scanlines. PPU timing, mapper accesses, Sprite 0 Hit and Zapper detection stay on the CPU.
 

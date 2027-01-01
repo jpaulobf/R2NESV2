@@ -6,11 +6,11 @@
 
 Press **Ctrl+O** and select a `.nes`, `.unf`, `.unif` or `.zip` file. R2NES can open a ROM directly from a ZIP. If a game won’t open, check the [supported formats and cartridge boards](TECHNICAL.md#roms-and-archives).
 
-Leave **System → Region** on **Auto** to use the timing detected from the ROM. If the game specifies NTSC or PAL, the menu shows that choice and locks both manual options. For other games, you can select NTSC or PAL yourself. Changing the active timing resets the console.
+Leave **Options → System → Region** on **Auto** to use the timing detected from the ROM. If the game specifies NTSC or PAL, the menu shows that choice and locks both manual options. For other games, you can select NTSC or PAL yourself. Changing the active timing resets the console.
 
 ## Set up controllers
 
-Open **Input → Player Controller**, choose **Player 1** or **Player 2**, then select **Keyboard** or **Joystick**. You can connect up to two gamepads. Use **Input → Configure Keyboard** to change the defaults below.
+Open **Options → Input → Player Controller**, choose **Player 1** or **Player 2**, then select **Keyboard** or **Joystick**. You can connect up to two gamepads. Use **Options → Input → Configure Keyboard** to change the defaults below.
 
 | NES control | Player 1 | Player 2 |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Open **Input → Player Controller**, choose **Player 1** or **Player 2**, then 
 | Turbo A / Turbo B | I / U | V / C |
 | Start / Select | Enter / Backspace | 1 / 2 |
 
-For light gun games, turn on **Input → Enable Zapper**, aim with the mouse and click the left button to fire.
+For light gun games, turn on **Options → Input → Enable Zapper**, aim with the mouse and click the left button to fire.
 
 ## Profiles
 
@@ -72,15 +72,15 @@ The same menu offers CPU overclocking and unlimited sprites. If a game looks or 
 
 ## Adjust the picture
 
-- **Display → Pixel Art** is the default filter. Choose **Bilinear Filter** for a softer picture, or uncheck the active filter for nearest-neighbor sampling. Shaders use their own filtering.
-- **Display → Integer Scaling** centers the largest whole-number multiple of the game image that fits the window. It starts off and remembers your choice. Fullscreen Stretched is unaffected.
-- **Display → Render** lets you choose a renderer. R2NES remembers successful changes and keeps the current renderer if a switch fails.
-- On Windows, **Display → Render with GPU** is optional. Turn it off to return to the previous renderer.
+- **Options → Display → Pixel Art** is the default filter. Choose **Bilinear Filter** for a softer picture, or uncheck the active filter for nearest-neighbor sampling. Shaders use their own filtering.
+- **Options → Display → Integer Scaling** centers the largest whole-number multiple of the game image that fits the window. It starts off and remembers your choice. Fullscreen Stretched is unaffected.
+- **Options → Display → Render** lets you choose a renderer. R2NES remembers successful changes and keeps the current renderer if a switch fails.
+- On Windows, **Options → Display → Render with GPU** is optional. Turn it off to return to the previous renderer.
 
 ## Play a Vs. UniSystem game
 
 Tap **Select** to insert a coin, release it, then press **Start**. Each controller has its own coin input.
 
-Open **System → Vs. System** while a game is loaded to change DIP switches, the service switch, stick assignment or RGB PPU. Settings survive **F12** and return to their defaults when you reload the ROM. Some games only read the switches at startup, so reset after changing them.
+Open **Options → System → Vs. System** while a game is loaded to change DIP switches, the service switch, stick assignment or RGB PPU. Settings survive **F12** and return to their defaults when you reload the ROM. Some games only read the switches at startup, so reset after changing them.
 
 For supported Vs. Super Mario Bros. sets, choose **DIP switches → Coinage → Free play** to skip coins.
