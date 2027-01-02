@@ -26,19 +26,23 @@ A mapper controls how the console accesses cartridge memory. Check the [game com
 
 | Mapper range | Implemented IDs |
 | --- | --- |
-| 0–49 | 0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 15, 16, 23, 27, 40 |
-| 50–99 | 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 90, 91, 99 |
-| 100–199 | 118, 147, 150, 164, 187, 189 |
-| 200–255 | 202, 210, 211, 212, 228 |
+| 0–49 | 0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 15, 16, 17, 23, 27, 34, 40 |
+| 50–99 | 51, 52, 58, 64, 66, 68, 69, 71, 79, 83, 88, 90, 91, 99 |
+| 100–199 | 118, 132, 143, 144, 147, 150, 164, 187, 189 |
+| 200–255 | 202, 210, 211, 212, 228, 244 |
 | Vs. boards only | 67, 75, 206 |
 
-Supported UNIF boards include `CNROM`, `SA-016-1M`, `TC-U01-1.5M` and `Sachen-74LS374N`.
+Supported UNIF boards include `BNROM`, `NINA-001`, `NINA-002`, `UNL-22211`, `CNROM`, `SA-016-1M`, `SA-NROM`, `TC-U01-1.5M` and `Sachen-74LS374N`.
 
 ### Board variants and exceptions
 
+- Mapper 17 runs Super Magic Card game images. Use save states for progress. Work RAM is volatile even if a legacy iNES header sets the battery flag.
 - Mapper 23 supports the iNES VRC4-compatible superset and NES 2.0 submappers 1 (VRC4f), 2 (VRC4e) and 3 (VRC2b). Mapper 27 uses the VRC4 core with direct A0/A1 decoding.
+- Mapper 34 selects NINA-001/002 for NES 2.0 submapper 1 and BNROM for submapper 2. With no submapper, CHR-ROM above 8 KiB selects NINA.
 - Mapper 52 supports the MMC3 multicart variant. Mixed CHR-ROM/CHR-RAM submappers are unsupported.
 - Mapper 83 supports single-game submappers 0 and 1. Mapper 91 supports submapper 0.
+- Mapper 132 supports the TXC 05-00002-010 ASIC with fixed horizontal or vertical mirroring. The alternate 74LS161 board is unsupported.
+- Mapper 144 (AGCI-50282) uses the ROM value for D0 during bus conflicts. Legacy Death Race images with CRC32 `5CAA3E61` and the original mapper 11 header are identified as mapper 144 in memory.
 - Mapper 147 supports the 72-pin latch variant. The JV001 variant is unsupported. Mapper 150 supports the CPU D2 pad setting.
 - Mapper 210 supports Namco 175 and 340 boards.
 - R2NES corrects the mapper or CHR bank order for known legacy dumps of *Mortal Kombat 2* (CRC `60BFEB0C`) and *Mario 7-in-1* (CRC `68FE207F`). These corrections preserve the ROM file and save identifier.
