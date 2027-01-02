@@ -827,6 +827,13 @@ namespace R2NES::Core
 
         std::vector<uint8_t> prgData(prgSize);
         std::memcpy(prgData.data(), buffer.data() + offset, prgSize);
+        // Dragon Quest IV (Unl): no reset, $F460 chama $C78D, que substitui
+        // A=1 pelo byte ainda não inicializado de $6033. Com banco 0, $B268
+        // aponta para dados. Entrar em $C790 preserva A só nessa chamada.
+        if (mapperID == 4 && !isNes2Header && header.mapper1 == 0x42 && header.mapper2 == 0 &&
+            prgBanks == 16 && !chrBanks && buffer.size() == offset + prgSize &&
+            romHash == "D78638EC" && prgData[0x3F461] == 0x8D)
+            prgData[0x3F461] = 0x90;
         prgROM = std::make_unique<PRGROM>(std::move(prgData));
         offset += prgSize;
 
