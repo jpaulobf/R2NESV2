@@ -2,6 +2,31 @@
 
 Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 
+## [1.8.0] - 2027-01-02
+
+### Adicionado
+
+- Suporte a **sete novos mappers** para cartuchos de NES e Famicom.
+  - **17 (FFE Super Magic Card)** permite jogar a tradução em inglês de *Dragon Ball Z III – Ressen Jinzou Ningen*. Use save states para guardar o progresso, pois a memória de trabalho é volátil.
+  - **34 (BNROM e NINA-001/002)** permite jogar *Deadly Towers* e *Impossible Mission II*. O emulador também reconhece a tradução de *Dragon Ball – Shen Long no Nazo* da TransBRC e a versão de *Titanic 1912* com memória de bateria.
+  - **88 (Namcot 108/118)** inclui suporte à tradução em inglês de *Dragon Buster II – Yami no Fuuin*.
+  - **132 (TXC 22211)** implementa a troca de bancos e os registradores de proteção do chip TXC.
+  - **143 (Sachen SA-NROM)** permite abrir *Dancing Blocks* diretamente do ZIP, mesmo quando a imagem UNIF tem extensão `.nes`.
+  - **144 (AGCI-50282)** reproduz o comportamento dos conflitos de barramento de *Death Race*.
+  - **244 (C&E)** implementa a seleção independente dos bancos de programa e gráficos de *Decathlon*.
+- O carregador UNIF agora reconhece as placas `BNROM`, `NINA-001`, `NINA-002`, `UNL-22211` e `SA-NROM`.
+
+### Corrigido
+
+- *Death Race* deixava a tela cinza quando o cabeçalho indicava o mapper 11. O emulador agora identifica a ROM de CRC32 `5CAA3E61` como mapper 144 sem modificar o arquivo original.
+- O mapper 164 agora rejeita save states com dados inconsistentes da EEPROM sem alterar o estado da partida.
+- O testador de ROMs agora verifica a resposta ao botão **A** em mais momentos da abertura, evitando o falso alerta de controle sem resposta em *Final Fantasy V*.
+
+### Testes
+
+- Os **89 testes** da suíte do Windows passaram, incluindo os **147 casos** do AccuracyCoin. O mapper 132 foi validado com ROMs sintéticas.
+- No mapper 164, novos testes verificam a restauração durante a leitura da EEPROM e a rejeição de estados inválidos. Em *Darkseed* e *Final Fantasy V*, repetir 60 quadros após a restauração produziu estados idênticos.
+
 ## [1.7.7] - 2026-12-31
 
 ### Adicionado
