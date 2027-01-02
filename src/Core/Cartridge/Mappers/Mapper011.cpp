@@ -42,9 +42,8 @@ namespace R2NES::Core
             // CCCC LLPP: PP seleciona PRG, CCCC seleciona CHR. LL controla
             // o circuito de bloqueio CIC, que não precisa ser emulado aqui.
             // Quando a placa possui conflitos, o cartucho aplica o AND antes daqui.
-            const uint8_t prgMask = nPRGBanks >= 2 ? nPRGBanks / 2 - 1 : 0;
-            nPRGBankSelect = data & prgMask;
-            nCHRBankSelect = nCHRBanks ? (data >> 4) & (nCHRBanks - 1) : 0;
+            selectPrgBank(data);
+            selectChrBank(data >> 4);
             mapped_addr = 0xFFFFFFFF; // Registrador atendido; nunca grava PRG-ROM.
             return true;
         }

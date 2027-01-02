@@ -24,6 +24,10 @@ namespace R2NES::Core
         void saveState(std::ostream &os) override;
         void loadState(std::istream &is) override;
 
+    protected:
+        void selectPrgBank(uint8_t bank) { nPRGBankSelect = nPRGBanks >= 2 ? bank & (nPRGBanks / 2 - 1) : 0; }
+        void selectChrBank(uint8_t bank) { nCHRBankSelect = nCHRBanks ? bank & (nCHRBanks - 1) : 0; }
+
     private:
         uint8_t nPRGBankSelect = 0x00;
         uint8_t nCHRBankSelect = 0x00;
