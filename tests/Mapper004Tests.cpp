@@ -91,6 +91,49 @@ static uint8_t readRam(Mapper &m, uint16_t addr, bool handled = true, uint8_t op
     check(!handled || mapped == 0xFFFFFFFF, "RAM mapped to ROM");
     return data;
 }
+static void checkUnrelatedMmc3()
+{
+    auto bytes = rom(16, 0, false, 0, 0x70);
+    bytes[16 + 0x3F461] = 0x8D;
+    Cartridge cart(bytes);
+    uint8_t d = 0;
+    check(cart.isValid() && cart.cpuRead(0xF461, d) && d == 0x8D, "Unrelated MMC3 reset code changed");
+}
+
+static void dragonQuestIV(const char *path, const char *save)
+{
+    auto cart = std::make_shared<FixtureCartridge>(path);
+    check(cart->isValid() && cart->getMapperId() == 4 && cart->getRomHash() == "D78638EC", "Wrong Dragon Quest IV dump");
+    if (save)
+    {
+        std::ifstream input(save, std::ios::binary);
+        std::vector<uint8_t> data((std::istreambuf_iterator<char>(input)), {});
+        check(cart->getMapper()->setBatteryData(data), "Invalid battery file");
+    }
+    auto nes = std::make_unique<NES>();
+    check(nes->insertCartridge(cart), "Dragon Quest IV insert");
+    nes->reset();
+    bool reached = false;
+    for (unsigned frame = 0; frame < 180; ++frame)
+    {
+        while (!nes->isFrameComplete())
+        {
+            nes->stepNTSC();
+            if (!reached && nes->getCpu().pc == 0xB268)
+            {
+                check(nes->getBus().cpuRead(0xB268, true) == 0x20, "Wrong startup bank");
+                reached = true;
+            }
+        }
+        nes->clearFrameComplete();
+    }
+    const auto *pixels = nes->getPpu().getFrameBuffer();
+    check(reached && std::any_of(pixels, pixels + 256 * 240, [&](auto p)
+                                 { return p != pixels[0]; }),
+          "Dragon Quest IV blank title screen");
+    std::cout << "Dragon Quest IV title OK: " << (save ? save : "cold boot") << '\n';
+}
+
 static void banking()
 {
     for (unsigned p : {1, 2, 4, 8, 16, 32})
@@ -731,6 +774,13 @@ int main(int argc, char **argv)
 {
     try
     {
+        if (argc >= 3 && std::string(argv[1]) == "--dq4")
+        {
+            dragonQuestIV(argv[2], nullptr);
+            for (int i = 3; i < argc; ++i)
+                dragonQuestIV(argv[2], argv[i]);
+            return 0;
+        }
         check(argc >= 2, "Pass a directory for generated test ROMs");
         std::filesystem::create_directories(argv[1]);
         if (argc > 2)
@@ -740,6 +790,7 @@ int main(int argc, char **argv)
                 result |= testRom(argv[i], argv[1]);
             return result;
         }
+        checkUnrelatedMmc3();
         banking();
         irq();
         ram();
