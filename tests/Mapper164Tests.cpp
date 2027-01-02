@@ -128,6 +128,13 @@ static void memory()
     send(5, 4);
     start(0xDFF);
     check((bus.cpuRead(0x5500) & 4) && receive() == 0xA5 && receive() == 0xC3, "Sequential read wrap");
+    start(0xDFF);
+    send(0, 3);
+    std::stringstream reading;
+    check(nes.saveState(reading), "Mid-read snapshot");
+    const unsigned tail = receive();
+    check(tail == 0x2E, "Last five bits of A5 and first three of C3");
+    check(nes.loadState(reading) && receive() == tail, "Mid-read resume");
     auto battery = mapper->getBatteryData();
     start(0xFFF);
     check(mapper->getBatteryData().back() == 255, "Erase byte");
@@ -139,13 +146,14 @@ static void memory()
     check(mapper->getBatteryData() == battery, "Write disable");
     std::ostringstream saved;
     mapper->saveState(saved);
-    for (int index : {1, 3, 5, 9, -1})
+    // EWDS completo: sem dados e com a linha de saída em repouso.
+    for (int index : {1, 3, 5, 6, 9, 10, -1})
     {
         auto bytes = saved.str();
         if (index < 0)
             bytes.pop_back();
         else
-            bytes[index] = char(255);
+            bytes[index] = index == 10 ? 0 : char(255);
         std::istringstream bad(bytes);
         mapper->loadState(bad);
         std::ostringstream after;
@@ -179,10 +187,42 @@ static void headers()
     check(!FixtureCartridge(image(33)).isValid(), "Non-power-of-two PRG");
 }
 
-int main()
+static void boot(const char *path)
+{
+    auto cart = std::make_shared<FixtureCartridge>(path);
+    auto nes = std::make_unique<NES>();
+    check(cart->isValid() && cart->getMapperId() == 164 && nes->insertCartridge(cart), "Mapper 164 ROM");
+    nes->reset();
+    auto advance = [&](unsigned frames)
+    {
+        while (frames--)
+        {
+            while (!nes->isFrameComplete())
+                nes->step();
+            nes->clearFrameComplete();
+        }
+    };
+    advance(180);
+    std::stringstream snapshot;
+    check(nes->saveState(snapshot), "Game snapshot");
+    advance(60);
+    const auto *pixels = nes->getPpu().getFrameBuffer();
+    check(std::any_of(pixels, pixels + 256 * 240, [&](auto p)
+                      { return p != pixels[0]; }),
+          "Blank video");
+    std::ostringstream expected, replay;
+    check(nes->saveState(expected) && nes->loadState(snapshot), "Game restore");
+    advance(60);
+    check(nes->saveState(replay) && replay.str() == expected.str(), "Game replay mismatch");
+    std::cout << path << " (" << cart->getRomHash() << ") replay OK\n";
+}
+
+int main(int argc, char **argv)
 {
     banking();
     video();
     memory();
     headers();
+    for (int i = 1; i < argc; ++i)
+        boot(argv[i]);
 }

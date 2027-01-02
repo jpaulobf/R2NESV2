@@ -6,7 +6,6 @@
 #include <stdexcept>
 #include "TestFixtures.h"
 
-
 using namespace R2NES::Core;
 static void check(bool ok, const char *message)
 {
@@ -330,17 +329,75 @@ static void console(const std::filesystem::path &dir)
             check(nes.loadState(restore) && consoleState(nes) == before, "Console restore failed");
         }
 }
+static void agci()
+{
+    for (bool nes2 : {false, true})
+    {
+        auto bytes = rom(4, 8, nes2, true);
+        // Mesma geometria e cabeçalho iNES de Death Race, mas outro CRC.
+        bytes[16] = 0xAD;
+        bytes[16 + 32768] = 0x52;
+        Cartridge standard(bytes);
+        uint8_t d = 0;
+        check(standard.getMapperId() == 11 && standard.cpuWrite(0x8000, 0, 0) &&
+                  standard.cpuRead(0x8000, d) && d == 0xAD,
+              "Color Dreams conflict changed");
+
+        bytes[6] = 1;
+        bytes[7] |= 0x90;
+        Cartridge cart(bytes);
+        check(cart.isValid() && cart.getMapperId() == 144 && cart.getMirrorMode() == MirrorMode::VERTICAL,
+              "AGCI header");
+        // D0 vem da ROM mesmo quando a CPU escreve zero. D1-D7 continuam em AND.
+        check(cart.cpuWrite(0x8000, 0, 0) && cart.cpuRead(0x8000, d) && d == 0x52 &&
+                  cart.ppuRead(0, d, 0) && d == 0x40,
+              "AGCI D0 high");
+        check(cart.cpuWrite(0x8000, 0x3F, 0) && cart.cpuRead(0x8000, d) && d == 0xAD &&
+                  cart.ppuRead(0, d, 0) && d == 0x41,
+              "AGCI D0 low or CHR conflict");
+        bytes.pop_back();
+        check(!Cartridge(bytes).isValid(), "Truncated AGCI ROM");
+    }
+}
+
+static void deathRace(const char *path)
+{
+    auto cart = std::make_shared<FixtureCartridge>(path);
+    auto nes = std::make_unique<NES>();
+    check(cart->getRomHash() == "5CAA3E61" && cart->getMapperId() == 144 &&
+              nes->insertCartridge(cart),
+          "Death Race mapper correction");
+    nes->reset();
+    for (unsigned frame = 0; frame < 180; ++frame)
+    {
+        while (!nes->isFrameComplete())
+            nes->stepNTSC();
+        nes->clearFrameComplete();
+    }
+    const auto *pixels = nes->getPpu().getFrameBuffer();
+    check(std::any_of(pixels, pixels + 256 * 240, [&](auto p)
+                      { return p != pixels[0]; }),
+          "Death Race blank title screen");
+    const auto saved = consoleState(*nes);
+    std::istringstream input(saved);
+    nes->reset();
+    check(nes->loadState(input) && consoleState(*nes) == saved, "Death Race state restore");
+}
+
 int main(int argc, char **argv)
 {
     try
     {
-        check(argc == 2, "Pass a directory for generated test ROMs");
+        check(argc == 2 || argc == 3, "Pass a fixture directory and optionally the Death Race ZIP");
         std::filesystem::create_directories(argv[1]);
         mapperTests();
         states();
         images(argv[1]);
         invalid(argv[1]);
         console(argv[1]);
+        agci();
+        if (argc == 3)
+            deathRace(argv[2]);
         std::cout << "Mapper 11 tests passed (banks, conflicts, mirroring, CHR ROM/RAM, states, console, invalid images)\n";
         return 0;
     }
