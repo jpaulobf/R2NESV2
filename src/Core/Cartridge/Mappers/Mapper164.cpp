@@ -216,10 +216,16 @@ namespace R2NES::Core
         is.read(reinterpret_cast<char *>(f.data()), f.size());
         const unsigned command = f[7] | (f[8] << 8);
         const unsigned length = std::min<unsigned>(12, f[5]);
+        // READ volta a 12 bits ao passar para o byte seguinte. Apenas WRITE
+        // e WRAL acumulam dados, um bit por pulso depois do comando.
+        const bool reading = length == 12 && (command >> 9) == 6;
+        const bool writing = length == 12 && ((command >> 9) == 5 || (command >> 7) == 17);
+        const unsigned dataBits = writing && f[5] <= 20 ? f[5] - 12 : 0;
         if (!is || f[1] > 3 || (f[2] & 127) || f[3] > 7 || (f[4] & ~0x15) || f[5] > 20 ||
             f[9] > 1 || f[10] > 1 || command >= (1u << length) ||
             (length && (!(f[4] & 0x10) || command < (1u << (length - 1)))) ||
-            (f[5] >= 12 && f[5] < 20 && command >> 9 != 5 && command >> 9 != 6 && command >> 7 != 17) ||
+            (length == 12 && f[5] < 20 && !reading && !writing) ||
+            (reading && f[5] == 20) || (!reading && !f[10]) || f[6] >= (1u << dataBits) ||
             (eeprom.empty() && (f[4] || f[5] || f[6] || f[9] || !f[10])))
         {
             is.setstate(std::ios::failbit);
