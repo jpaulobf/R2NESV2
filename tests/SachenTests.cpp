@@ -204,6 +204,52 @@ static Bytes boardImage(const std::string &board, uint8_t mirror, unsigned prgSi
     chunk(b, "CHR0", chr);
     return b;
 }
+static void mapper143()
+{
+    const auto bytes = boardImage("UNL-SA-NROM", 1, 32768, 8192);
+    Cartridge::LoadInfo info;
+    auto cart = std::make_shared<Cartridge>(bytes, &info);
+    check(cart->isValid() && cart->getMapperId() == 143 && info.mapper == 143 &&
+              cart->getMirrorMode() == MirrorMode::VERTICAL,
+          "SA-NROM detection");
+    auto nes = std::make_unique<NES>();
+    check(nes->insertCartridge(cart), "SA-NROM insertion");
+    nes->reset();
+    auto &bus = nes->getBus();
+    for (unsigned addr = 0x4100; addr <= 0x5FFF; ++addr)
+    {
+        if (addr & 0x100)
+        {
+            bus.cpuWrite(0, 0x80);
+            check(bus.cpuRead(addr, true) == (0xBF - (addr & 63)), "SA-NROM peek");
+            bus.cpuWrite(0, 0x7F);
+            check(bus.cpuRead(addr) == (0x7F - (addr & 63)), "SA-NROM open bus");
+        }
+    }
+    uint8_t d = 0;
+    for (uint16_t addr : {0x4020, 0x40FF, 0x4200, 0x5EFF, 0x6100, 0x7FFF})
+        check(!cart->cpuRead(addr, d), "SA-NROM address decode");
+    check(!cart->cpuWrite(0x4100, 0, 0) && !cart->cpuWrite(0x8001, 0, 0) &&
+              bus.cpuRead(0x8001) == 0xFF && bus.cpuRead(0xC001) == 0,
+          "SA-NROM PRG");
+    check(!cart->ppuWrite(0, 0, 0) && cart->ppuRead(0, d, 0) && d == 0x40, "SA-NROM CHR");
+    Bytes rom;
+    std::string error;
+    check(decodeSachenUNIF(boardImage("SA-NROM", 0, 16384, 8192), rom, error), "SA-NROM 16K");
+    rom[7] &= 0xF0;
+    rom[16] = 0xAB;
+    Cartridge small(rom);
+    check(small.isValid() && small.getMapperId() == 143 && small.cpuRead(0xC000, d) && d == 0xAB,
+          "SA-NROM iNES PRG mirror");
+    rom[7] |= 8;
+    rom[10] = 7;
+    check(!Cartridge(rom).isValid(), "SA-NROM RAM accepted");
+    check(!decodeSachenUNIF(boardImage("SA-NROM", 0, 65536, 8192), rom, error) &&
+              !decodeSachenUNIF(boardImage("SA-NROM", 0, 32768, 16384), rom, error) &&
+              !decodeSachenUNIF(boardImage("SA-NROM", 5, 32768, 8192), rom, error),
+          "Invalid SA-NROM accepted");
+}
+
 static void mapper150(const std::filesystem::path &dir)
 {
     Mapper150 m(8, 8, MirrorMode::HORIZONTAL);
@@ -384,6 +430,7 @@ int main(int argc, char **argv)
         check(argc >= 2, "Pass fixture directory");
         std::filesystem::create_directories(argv[1]);
         generated(argv[1]);
+        mapper143();
         mapper150(argv[1]);
         for (int i = 2; i < argc; ++i)
             boot(argv[i]);
