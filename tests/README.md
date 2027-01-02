@@ -851,6 +851,15 @@ SEI, PLP, RTI, branch polling (including page crossing), late IRQs and
 pending-request persistence. Console failures roll
 back the previously serialized state. Mappers 1/2/3 remain separate regressions.
 
+For *Dragon Quest IV (Unl)* (CRC32 `D78638EC`), the loader redirects the
+reset call at `$F460` to `$C790` in memory. This selects PRG bank 1 before
+the first call to `$B268`, even when battery RAM starts at zero. The test
+checks the title screen with empty RAM and each optional read-only save input.
+
+```powershell
+bin/mapper004-tests.exe --dq4 "Dragon Quest IV (Unl).zip" "battery/D78638EC.sav"
+```
+
 When present, seven local ROMs from `nestest/blarg` are registered in CTest:
 `1-clocking`, `2-details`, `3-A12_clocking`, `4-scanline_timing`, `5-MMC3`,
 `6-MMC3_alt`, and `6-MMC6`. The two variant ROMs are copied into test directories
