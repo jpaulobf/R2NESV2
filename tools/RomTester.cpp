@@ -307,8 +307,10 @@ namespace
         for (unsigned t = 0; t < opt.seconds; ++t)
         {
             const unsigned frames = framesUntil(t + 1) - framesUntil(t);
-            const bool probe = !r.response && (t == 4 || t == 8 || t == 12 || t == 18 || t == 24 || t == 30 || t == 60) &&
-                               buttons(opt.strategy, t, 0);
+            // Inclui A durante a abertura: Start sozinho pode deixar o jogo no menu.
+            const bool probeTime = t == 4 || t == 8 || t == 10 || t == 12 || t == 14 ||
+                                   t == 16 || t == 18 || t == 24 || t == 30 || t == 60;
+            const bool probe = !r.response && probeTime && buttons(opt.strategy, t, 0);
             // Cartucho independente. A sondagem nunca altera a execução principal.
             if (probe)
             {
