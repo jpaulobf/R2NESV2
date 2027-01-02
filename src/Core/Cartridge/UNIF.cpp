@@ -78,8 +78,14 @@ namespace R2NES::Core
         }
         if (board.compare(0, 4, "UNL-") == 0 || board.compare(0, 4, "NES-") == 0 || board.compare(0, 4, "HVC-") == 0)
             board.erase(0, 4);
+        const bool nina = board == "NINA-001" || board == "NINA-002" ||
+                          board == "AVE-NINA-001" || board == "AVE-NINA-002";
+        const bool bnrom = board == "BNROM";
         const unsigned mapper = board == "SA-016-1M" ? 79 : board == "TC-U01-1.5M"   ? 147
                                                         : board == "SACHEN-74LS374N" ? 150
+                                                        : board == "22211"           ? 132
+                                                        : board == "SA-NROM"         ? 143
+                                                        : (bnrom || nina)            ? 34
                                                         : board == "CNROM"           ? 3
                                                                                      : 0;
         // Mesmo em versões não suportadas, o MAPR validado ajuda a identificar
@@ -128,12 +134,19 @@ namespace R2NES::Core
             return size;
         };
         const size_t psize = total(prg), csize = total(chr);
-        const size_t minPrg = mapper == 3 ? 16384 : 32768;
-        const size_t maxPrg = mapper == 3 ? 32768 : mapper == 150 ? 131072
-                                                                  : 65536;
-        const size_t maxChr = mapper == 79 || mapper == 150 ? 65536 : 131072;
+        const size_t minPrg = (mapper == 3 || mapper == 132 || mapper == 143) ? 16384 : 32768;
+        const size_t maxPrg = (mapper == 3 || mapper == 143)    ? 32768
+                              : (mapper == 150 || mapper == 34) ? 131072
+                                                                : 65536;
+        const size_t maxChr = (mapper == 143 || bnrom)                  ? 8192
+                              : mapper == 132                           ? 32768
+                              : (mapper == 79 || mapper == 150 || nina) ? 65536
+                                                                        : 131072;
+        // A ausência de CHR indica RAM na BNROM. Lacunas entre chips continuam inválidas.
+        const bool chrRam = bnrom && std::none_of(chr.begin(), chr.end(), [](const Chunk &c)
+                                                  { return c.present; });
         if (psize < minPrg || psize > maxPrg || (psize & (psize - 1)) ||
-            csize < 8192 || csize > maxChr || (csize & (csize - 1)))
+            (!chrRam && csize < 8192) || csize > maxChr || (csize & (csize - 1)))
             return fail("Unsupported UNIF PRG/CHR capacity or missing ROM chunks");
         std::vector<uint8_t> result(16, 0);
         result[0] = 'N';
@@ -147,6 +160,12 @@ namespace R2NES::Core
         result[12] = tv >= 0 ? uint8_t(tv) : 2;
         if (mapper == 3)
             result[8] = 0x20; // CNROM físico: submapper 2, conflitos AND.
+        if (mapper == 34)
+        {
+            result[8] = nina ? 0x10 : 0x20;
+            result[10] = nina ? 7 : 0;
+            result[11] = chrRam ? 7 : 0;
+        }
         for (const auto &chunks : {prg, chr})
             for (const auto &chunk : chunks)
                 if (chunk.present)
