@@ -12,6 +12,7 @@
 #include "Core/Cartridge/Mappers/Mapper011.h"
 #include "Core/Cartridge/Mappers/Mapper015.h"
 #include "Core/Cartridge/Mappers/Mapper016.h"
+#include "Core/Cartridge/Mappers/Mapper017.h"
 #include "Core/Cartridge/Mappers/Mapper023.h"
 #include "Core/Cartridge/Mappers/Mapper040.h"
 #include "Core/Cartridge/Mappers/Mapper066.h"
@@ -21,6 +22,10 @@
 #include "Core/Cartridge/Mappers/Mapper069.h"
 #include "Core/Cartridge/Mappers/Mapper079.h"
 #include "Core/Cartridge/Mappers/Mapper083.h"
+#include "Core/Cartridge/Mappers/Mapper088.h"
+#include "Core/Cartridge/Mappers/Mapper034.h"
+#include "Core/Cartridge/Mappers/Mapper132.h"
+#include "Core/Cartridge/Mappers/Mapper143.h"
 #include "Core/Cartridge/Mappers/Mapper147.h"
 #include "Core/Cartridge/Mappers/Mapper150.h"
 #include "Core/Cartridge/UNIF.h"
@@ -33,6 +38,7 @@
 #include "Core/Cartridge/Mappers/Mapper189.h"
 #include "Core/Cartridge/Mappers/Mapper212.h"
 #include "Core/Cartridge/Mappers/Mapper228.h"
+#include "Core/Cartridge/Mappers/Mapper244.h"
 #include "Core/Cartridge/Mappers/Mapper164.h"
 #include "Core/Cartridge/Mappers/Mapper202.h"
 #include "Core/Cartridge/Mappers/Mapper058.h"
@@ -101,7 +107,7 @@ namespace R2NES::Core
                       std::is_same_v<T, Mapper010> || std::is_same_v<T, Mapper016> ||
                       std::is_same_v<T, Mapper064> || std::is_same_v<T, Mapper118>)
             directPrg = mapper->directPrgBanks();
-        else if constexpr (std::is_same_v<T, Mapper000> || std::is_same_v<T, Mapper003>)
+        else if constexpr (std::is_same_v<T, Mapper000> || std::is_same_v<T, Mapper003> || std::is_same_v<T, Mapper143>)
         {
             static constexpr std::array<uint32_t, 4> mirrored{0, 1, 0, 1};
             static constexpr std::array<uint32_t, 4> linear{0, 1, 2, 3};
@@ -213,6 +219,16 @@ namespace R2NES::Core
             std::cout << "Cartridge: corrected legacy BB Car mapper 7 to fixed NROM "
                          "with single-screen mirroring (CRC 7F9C1DEC)."
                       << std::endl;
+        }
+
+        // Death Race (AGCI-50282) foi distribuído com cabeçalho Color Dreams.
+        // Limita a correção ao dump iNES conhecido, sem alterar o arquivo.
+        if (mapperID == 11 && !isNes2Header && header.mapper1 == 0xB1 &&
+            header.prg_chunks == 4 && header.chr_chunks == 8 && buffer.size() == offset + 131072 &&
+            calculateRomHash(buffer) == "5CAA3E61")
+        {
+            mapperID = 144;
+            std::cout << "Cartridge: corrected Death Race mapper 11 to 144 (CRC 5CAA3E61)." << std::endl;
         }
 
         // This legacy SF II dump incorrectly declares mapper 187. Identify the
@@ -402,6 +418,20 @@ namespace R2NES::Core
                 return false;
             }
         }
+        if (mapperID == 17)
+        {
+            // Alguns dumps iNES marcam bateria, mas a WRAM da Super Magic Card é volátil.
+            const uint8_t chrRam = static_cast<uint8_t>(header.unused[0]);
+            if (!Mapper017::supports(prgBanks, chrBanks, mirror, submapper) ||
+                (isNes2Header && ((header.mapper1 & 2) || mmc1Config.prgNvRamSize ||
+                                  (mmc1Config.prgRamSize && mmc1Config.prgRamSize != 8192 &&
+                                   mmc1Config.prgRamSize != 32768) ||
+                                  (chrRam && (chrBanks || chrRam != 7)) || (header.unused[3] & 3))))
+            {
+                std::cerr << "Error: Unsupported Mapper 17 configuration." << std::endl;
+                return false;
+            }
+        }
         uint32_t bandaiEeprom = 0;
         if (mapperID == 16)
         {
@@ -562,15 +592,16 @@ namespace R2NES::Core
                 return false;
             }
         }
-        if (mapperID == 11)
+        if (mapperID == 11 || mapperID == 144)
         {
             const uint8_t chrRam = static_cast<uint8_t>(header.unused[0]);
             if (!Mapper011::supports(prgBanks, chrBanks, mirror) || (header.mapper1 & 6) ||
+                (mapperID == 144 && !chrBanks) ||
                 (isNes2Header && (submapper != 0 || header.tv_system2 != 0 ||
                                   chrRam != (chrBanks == 0 ? 7 : 0) ||
                                   (static_cast<uint8_t>(header.unused[3]) & 3) != 0)))
             {
-                std::cerr << "Error: Unsupported Mapper 11 memory/submapper configuration." << std::endl;
+                std::cerr << "Error: Unsupported Mapper " << mapperID << " memory/submapper configuration." << std::endl;
                 return false;
             }
         }
@@ -651,6 +682,32 @@ namespace R2NES::Core
             std::cerr << "Error: Unsupported Mapper 164 memory/submapper configuration." << std::endl;
             return false;
         }
+        using Board34 = Mapper034::Board;
+        Board34 board34 = Board34::BNROM;
+        if (mapperID == 34)
+        {
+            // NES 2.0: 1 = NINA, 2 = BNROM. Sem indicação, CHR-ROM acima de 8 KiB distingue NINA.
+            if (submapper == 1 || (!submapper && chrBanks > 1))
+                board34 = Board34::NINA;
+            // O trainer de Dragon Ball troca PRG em $8000 e CHR em $7FFE/$7FFF.
+            if (!isNes2Header && header.mapper1 == 0x25 && prgBanks == 8 && chrBanks == 4 &&
+                calculateRomHash(buffer) == "2B95E895")
+                board34 = Board34::DragonBall;
+            // Titanic 1912 usa cinco bits de banco sem conflitos e RAM com bateria.
+            if (!isNes2Header && header.mapper1 == 0x22 && prgBanks == 64 && !chrBanks &&
+                calculateRomHash(buffer) == "54D98B79")
+                board34 = Board34::Titanic;
+
+            if (!Mapper034::supports(prgBanks, chrBanks, mirror, board34) ||
+                ((header.mapper1 & 2) && board34 != Board34::Titanic) ||
+                ((header.mapper1 & 4) && board34 == Board34::BNROM) ||
+                (isNes2Header && (submapper > 2 || header.tv_system2 != (board34 == Board34::NINA ? 7 : 0) ||
+                                  header.unused[0] != (chrBanks ? 0 : 7) || (header.unused[3] & 3))))
+            {
+                std::cerr << "Error: Unsupported Mapper 34 configuration." << std::endl;
+                return false;
+            }
+        }
         if (mapperID == 15 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 212 || mapperID == 228)
         {
             const uint8_t chrRam = static_cast<uint8_t>(header.unused[0]);
@@ -669,16 +726,20 @@ namespace R2NES::Core
                 return false;
             }
         }
-        if (mapperID == 79 || mapperID == 147 || mapperID == 150)
+        if (mapperID == 79 || mapperID == 88 || mapperID == 132 || mapperID == 143 || mapperID == 147 || mapperID == 150 || mapperID == 244)
         {
             const bool supported = mapperID == 79    ? Mapper079::supports(prgBanks, chrBanks, mirror)
+                                   : mapperID == 88  ? Mapper088::supports(prgBanks, chrBanks, mirror)
+                                   : mapperID == 132 ? Mapper132::supports(prgBanks, chrBanks, mirror)
+                                   : mapperID == 143 ? Mapper143::supports(prgBanks, chrBanks, mirror)
                                    : mapperID == 147 ? Mapper147::supports(prgBanks, chrBanks, mirror)
-                                                     : Mapper150::supports(prgBanks, chrBanks, mirror);
+                                   : mapperID == 150 ? Mapper150::supports(prgBanks, chrBanks, mirror)
+                                                     : Mapper244::supports(prgBanks, chrBanks, mirror);
             if (!supported || (header.mapper1 & 6) ||
                 (isNes2Header && (submapper || header.tv_system2 || header.unused[0] ||
                                   (static_cast<uint8_t>(header.unused[3]) & 3))))
             {
-                std::cerr << "Error: Unsupported Sachen board configuration." << std::endl;
+                std::cerr << "Error: Unsupported Mapper " << mapperID << " board configuration." << std::endl;
                 return false;
             }
         }
@@ -727,10 +788,25 @@ namespace R2NES::Core
             std::cerr << "Error: Truncated trainer." << std::endl;
             return false;
         }
+        // A Super Magic Card carrega PRG e CHR em memória gravável própria.
+        if (mapperID == 17)
+        {
+            if (prgSize + chrSize > buffer.size() - offset)
+            {
+                std::cerr << "Error: Truncated Mapper 17 image." << std::endl;
+                return false;
+            }
+            std::vector<uint8_t> image(buffer.begin() + offset, buffer.begin() + offset + prgSize + chrSize);
+            if (!chrSize)
+                image.resize(prgSize + 8192);
+            createMapper<Mapper017>(prgBanks, chrBanks, mirror, submapper, std::move(image),
+                                    (header.mapper1 & 4) ? buffer.data() + sizeof(Header) : nullptr);
+            return true;
+        }
         if (prgSize > buffer.size() - offset)
         {
             if (mapperID == 118 || mapperID == 1 || mapperID == 2 || mapperID == 3 || mapperID == 4 || mapperID == 5 || mapperID == 7 || mapperID == 9 || mapperID == 10 ||
-                mapperID == 11 || mapperID == 15 || mapperID == 16 || mapperID == 23 || mapperID == 27 || mapperID == 83 || mapperID == 64 || mapperID == 68 || mapperID == 69 || mapperID == 79 || mapperID == 147 || mapperID == 150 || mapperID == 187 || mapperID == 189 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 52 || mapperID == 91 || mapperID == 210 || mapperID == 211 || mapperID == 212 || mapperID == 228 || mapperID == 164 || vs || isNes2Header)
+                mapperID == 11 || mapperID == 144 || mapperID == 15 || mapperID == 16 || mapperID == 23 || mapperID == 27 || mapperID == 34 || mapperID == 83 || mapperID == 64 || mapperID == 68 || mapperID == 69 || mapperID == 79 || mapperID == 88 || mapperID == 132 || mapperID == 143 || mapperID == 147 || mapperID == 150 || mapperID == 244 || mapperID == 187 || mapperID == 189 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 52 || mapperID == 91 || mapperID == 210 || mapperID == 211 || mapperID == 212 || mapperID == 228 || mapperID == 164 || vs || isNes2Header)
             {
                 std::cerr << "Error: Truncated PRG ROM." << std::endl;
                 return false;
@@ -764,7 +840,7 @@ namespace R2NES::Core
             if (chrSize > buffer.size() - offset)
             {
                 if (mapperID == 118 || mapperID == 1 || mapperID == 2 || mapperID == 3 || mapperID == 4 || mapperID == 5 || mapperID == 9 || mapperID == 10 ||
-                    mapperID == 11 || mapperID == 15 || mapperID == 16 || mapperID == 23 || mapperID == 27 || mapperID == 83 || mapperID == 64 || mapperID == 68 || mapperID == 69 || mapperID == 79 || mapperID == 147 || mapperID == 150 || mapperID == 187 || mapperID == 189 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 52 || mapperID == 91 || mapperID == 210 || mapperID == 211 || mapperID == 212 || mapperID == 228 || mapperID == 164 || vs || isNes2Header)
+                    mapperID == 11 || mapperID == 144 || mapperID == 15 || mapperID == 16 || mapperID == 23 || mapperID == 27 || mapperID == 34 || mapperID == 83 || mapperID == 64 || mapperID == 68 || mapperID == 69 || mapperID == 79 || mapperID == 88 || mapperID == 132 || mapperID == 143 || mapperID == 147 || mapperID == 150 || mapperID == 244 || mapperID == 187 || mapperID == 189 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 52 || mapperID == 91 || mapperID == 210 || mapperID == 211 || mapperID == 212 || mapperID == 228 || mapperID == 164 || vs || isNes2Header)
                 {
                     std::cerr << "Error: Truncated CHR ROM." << std::endl;
                     return false;
@@ -855,6 +931,7 @@ namespace R2NES::Core
                     cpuWrite(0x7000 + index, buffer[sizeof(Header) + index], 0);
             break;
         case 11:
+        case 144:
             createMapper<Mapper011>(prgBanks, chrBanks, mirror);
             break;
         case 15:
@@ -925,6 +1002,9 @@ namespace R2NES::Core
             createMapper<Mapper052>(prgBanks, chrBanks, mirror, ram, (header.mapper1 & 2) != 0);
             break;
         }
+        case 88:
+            createMapper<Mapper088>(prgBanks, chrBanks, mirror);
+            break;
         case 91:
             createMapper<Mapper091>(prgBanks, chrBanks, mirror);
             break;
@@ -966,8 +1046,21 @@ namespace R2NES::Core
         case 83:
             createMapper<Mapper083>(prgBanks, chrBanks, isNes2Header ? submapper == 1 : chrBanks > 32, mirror);
             break;
+        case 34:
+            mapper34BusConflicts = board34 == Board34::BNROM;
+            createMapper<Mapper034>(prgBanks, chrBanks, mirror, board34);
+            if (header.mapper1 & 4)
+                for (uint16_t i = 0; i < 512; ++i)
+                    cpuWrite(0x7000 + i, buffer[sizeof(Header) + i], 0);
+            break;
         case 79:
             createMapper<Mapper079>(prgBanks, chrBanks, mirror);
+            break;
+        case 132:
+            createMapper<Mapper132>(prgBanks, chrBanks, mirror);
+            break;
+        case 143:
+            createMapper<Mapper143>(prgBanks, chrBanks, mirror);
             break;
         case 147:
             createMapper<Mapper147>(prgBanks, chrBanks, mirror);
@@ -983,6 +1076,9 @@ namespace R2NES::Core
             break;
         case 164:
             createMapper<Mapper164>(prgBanks, chrBanks, ram164, !isNes2Header || (header.mapper1 & 2));
+            break;
+        case 244:
+            createMapper<Mapper244>(prgBanks, chrBanks, mirror);
             break;
         case 228:
             createMapper<Mapper228>(prgBanks, chrBanks, mirror);
@@ -1040,7 +1136,8 @@ namespace R2NES::Core
             if (addr >= 0x8000 && addr <= 0xFFFF)
             {
                 if ((mapperID == 2 && mapper2BusConflicts) || (mapperID == 3 && mapper3BusConflicts) ||
-                    (mapperID == 7 && mapper7BusConflicts) || mapperID == 11 || mapperID == 66 ||
+                    (mapperID == 7 && mapper7BusConflicts) || mapperID == 11 || mapperID == 144 || mapperID == 66 ||
+                    (mapperID == 34 && mapper34BusConflicts) ||
                     (mapperID == 147 && (addr & 0x4103) == 0x4102))
                 {
                     uint32_t read_mapped_addr = 0;
@@ -1049,6 +1146,9 @@ namespace R2NES::Core
                     {
                         if (read_mapped_addr != 0xFFFFFFFF && read_mapped_addr < prgROM->size())
                         {
+                            // AGCI-50282: a ROM sempre vence em D0. D1-D7 continuam em AND.
+                            if (mapperID == 144)
+                                data |= 1;
                             data &= prgROM->read(read_mapped_addr);
                         }
                     }
@@ -1171,7 +1271,7 @@ namespace R2NES::Core
         // Verificamos se o Mapper implementa getMirrorMode
         if (pMapper &&
             (mapperID == 1 || mapperID == 4 || mapperID == 5 || mapperID == 7 || mapperID == 9 || mapperID == 10 ||
-             mapperID == 11 || mapperID == 15 || mapperID == 16 || mapperID == 19 || mapperID == 21 || mapperID == 22 ||
+             mapperID == 11 || mapperID == 144 || mapperID == 15 || mapperID == 16 || mapperID == 17 || mapperID == 19 || mapperID == 21 || mapperID == 22 ||
              mapperID == 23 || mapperID == 24 || mapperID == 26 || mapperID == 27 || mapperID == 64 || mapperID == 68 || mapperID == 69 || mapperID == 71 || mapperID == 83 || mapperID == 85 || mapperID == 90 || mapperID == 150 || mapperID == 187 || mapperID == 189 || mapperID == 51 || mapperID == 58 || mapperID == 202 || mapperID == 52 || mapperID == 91 || mapperID == 210 || mapperID == 211 || mapperID == 212 || mapperID == 228 || mapperID == 164))
         {
             return pMapper->getMirrorMode();

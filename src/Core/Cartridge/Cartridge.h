@@ -132,6 +132,7 @@ namespace R2NES::Core
         bool mapper2BusConflicts = true;
         bool mapper3BusConflicts = true;
         bool mapper7BusConflicts = false;
+        bool mapper34BusConflicts = false;
         std::unique_ptr<VsSystem> vs;
         std::string romHash;
 
