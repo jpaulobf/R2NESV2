@@ -32,6 +32,14 @@ Historical CPU/APU diagnostic failures are recorded in the mapper 4 section
 below; they are not registered in the default suite and have not been rechecked
 by simply running CTest. See the individual sections for precise scenarios.
 
+## Mapper 132 (TXC 22211)
+
+`mapper132-tests` uses synthetic iNES, NES 2.0 and UNIF images to check the
+[TXC ASIC](https://www.nesdev.org/wiki/INES_Mapper_132). It covers 16/32/64 KiB
+PRG-ROM, 8/16/32 KiB CHR-ROM, register mirrors, open bus, inversion, increment
+wraparound and the separate bank latch. It also checks reset, pending register
+state and rejection of malformed states and unsupported headers.
+
 ## Mapper 118 (TxSROM)
 
 `mapper118-tests` checks the [TxSROM wiring](https://www.nesdev.org/wiki/INES_Mapper_118)
@@ -138,6 +146,24 @@ scratch registers, CPU/PPU-clocked IRQs, state restoration and header checks.
 An optional ROM path exercises World Heroes 2 for 900 frames with save/load.
 NES 2.0 submappers 2 and 3 and mapper 264 are not supported.
 
+## Mapper 88 (Namcot 108/118)
+
+`mapper088-tests` checks the [Mapper 88 wiring](https://www.nesdev.org/wiki/INES_Mapper_088)
+with synthetic iNES and NES 2.0 submapper 0 images. Supported capacities are
+32, 64 or 128 KiB PRG-ROM and power-of-two CHR-ROM sizes from 8 to 128 KiB.
+The last 16 KiB of PRG stays fixed. Two aligned 2 KiB CHR windows cover
+`$0000-$0FFF` and four 1 KiB windows cover `$1000-$1FFF`. PPU A12 drives
+CHR A16 on 128 KiB images. Smaller images mirror the available CHR banks.
+Tests cover the mirrored register pair, fixed H/V mirroring, ROM protection,
+pending register selection and rejection of malformed headers and states.
+
+The optional ZIP test presses Start, checks video at frame 600 and compares
+the serialized state after replaying 60 frames from the same snapshot.
+
+```sh
+mapper088-tests "Dragon Buster II - Yami no Fuuin (J) [T+Eng1.0_PentarouZero].zip"
+```
+
 ## Mapper 91 (HK-SF3)
 
 `mapper091-tests` covers PRG and CHR banking, outer banks, register mirrors,
@@ -202,11 +228,53 @@ battery data, state restoration and NES 2.0 header validation. An optional
 ROM path runs a 600-frame smoke test for the legacy Mortal Kombat 2 dump
 (CRC 60BFEB0C), whose mapper 210 header is corrected to mapper 90.
 
+## Mapper 34 (BNROM and NINA-001/002)
+
+`mapper034-tests` checks [Mapper 34](https://www.nesdev.org/wiki/INES_Mapper_034)
+with generated iNES, NES 2.0 and UNIF images. Both boards use fixed horizontal
+or vertical mirroring and switch PRG in 32 KiB units. Reset selects PRG bank 0.
+
+- BNROM (submapper 2) has AND bus conflicts, no work RAM, and fixed 8 KiB
+  CHR-RAM or CHR-ROM. A BNROM UNIF image without CHR chunks uses CHR-RAM.
+- NINA (submapper 1) has 8 KiB of volatile PRG-RAM. Writes at `$7FFD-$7FFF`
+  select PRG and two independent 4 KiB CHR-ROM banks. RAM retains the full
+  byte written. The loader accepts up to 128 KiB PRG and 64 KiB CHR.
+- With submapper 0 or legacy iNES, CHR-ROM over 8 KiB selects NINA.
+  Only two exact legacy images use special mappings. CRC32 `2B95E895`
+  (Dragon Ball translation, including trainer) switches PRG at `$8000`
+  and CHR at `$7FFE/$7FFF`. CRC32 `54D98B79` (Titanic 1912) uses 32 PRG
+  banks without conflicts and 8 KiB battery RAM.
+
+Tests cover register readback, both CHR windows, reset, invalid headers,
+truncated data and atomic rejection of malformed save states.
+
 ## Mapper 27 (World Hero VRC4)
 
 `mapper027-tests` verifies cartridge dispatch, direct A0/A1 register decoding,
 9-bit CHR banking, mirroring, IRQ, state restoration and header validation.
 An optional ROM path exercises World Hero for 900 frames with save/load.
+
+## Mapper 17 (FFE Super Magic Card)
+
+`mapper017-tests` covers [Mapper 17](https://www.nesdev.org/wiki/INES_Mapper_017)
+in [Super Magic Card play mode](https://www.nesdev.org/wiki/Super_Magic_Card).
+The loader accepts power-of-two PRG sizes from 32 to 512 KiB, CHR images
+from 8 to 256 KiB and an 8 KiB fallback when CHR data is absent. Initial
+PRG mapping uses the last four 8 KiB banks. Tests exercise PRG and CHR
+banking, writes to unprotected pages, nametables, banked work RAM, CPU
+and PPU A12 interrupts, reset and state restoration. Snapshots include
+modified 1 KiB pages. Work RAM is volatile, including legacy iNES images
+with a battery flag. The copier BIOS, disk drive and parallel port are
+outside the scope of game loading.
+
+Optional 512-byte trainers run from `$7000`, `$5D00`, `$5E00` or `$5F00`
+for NES 2.0 submappers 0 through 3 respectively. The default tests execute
+a generated trainer at each address. An optional ZIP argument checks
+video during startup and replays 60 frames from a snapshot at frame 720.
+
+```sh
+mapper017-tests "Dragon Ball Z III - Ressen Jinzou Ningen (J) [T+Eng].zip"
+```
 
 ## Mapper 23 (VRC2b/VRC4)
 
@@ -939,7 +1007,19 @@ without claiming an electrical warm reset or guaranteed hardware power-up state.
 The synthetic suite does not establish complete Punch-Out!! gameplay
 compatibility. See the [review in Portuguese](Mapper009Review.md).
 
-# Mapper 11 regression tests
+# Mapper 11 and 144 regression tests
+
+[AGCI-50282](https://www.nesdev.org/wiki/INES_Mapper_144) shares the Color Dreams
+bank registers. ROM drives D0 on writes, including at `$8000`. The remaining
+bits use AND conflicts. Tests check both D0 values, CHR selection, explicit
+mapper 144 headers and a mapper 11 image with the same sizes and a different CRC.
+An optional [Death Race](https://nescartdb.com/profile/view/1223/death-race)
+ZIP checks detection, visible video at frame 180 and save state restoration.
+
+```sh
+mapper011-tests mapper011-test-roms "Death Race (Unl) [!p].zip"
+```
+
 
 ```powershell
 cmake -S . -B build -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
@@ -1028,12 +1108,37 @@ even when the battery flag is clear. NES 2.0 submapper 0 accepts zero, 2 or
 
 Only the EEPROM is exported to battery files. Tests exercise write protection,
 byte and bulk operations, sequential reads across the end of memory and a
-save state halfway through a serial write. Programming completes immediately
-without simulating the chip's busy time.
+save state during both serial writes and reads. Invalid serial states must
+leave the mapper unchanged. Programming completes immediately without
+simulating the chip's busy time.
+
+Pass optional Mapper 164 ROMs or ZIP archives to `mapper164-tests` to check
+video at frame 240 and compare the serialized state after replaying 60 frames
+from frame 180. The test runs in memory without loading or writing battery files.
+
+```sh
+mapper164-tests "Darkseed (Unl).zip" "Final Fantasy V (Unl).zip"
+```
 
 Local ZIP checks reached the bedroom in Darkseed (CRC32 `0878A7EE`) and
 the playable village in Final Fantasy V (`56A0D271`). In-game saves and
 full playthroughs remain unverified.
+
+## Mapper 244 (C&E Decathlon)
+
+`mapper244-tests` checks all 256 write values against the independent PRG and
+CHR bank permutations used by [Decathlon](https://www.nesdev.org/wiki/INES_Mapper_244).
+Writes at `$8000-$FFFF` select a 32 KiB PRG bank when D3 is clear or an 8 KiB
+CHR bank when D3 is set. Both banks start at zero. Mirroring follows the header.
+The loader accepts iNES and NES 2.0 submapper 0, with power-of-two capacities
+of 32–128 KiB PRG-ROM and 8–64 KiB CHR-ROM, without cartridge RAM.
+
+The optional ZIP test checks video after 180 frames and compares the console
+state after replaying 60 frames from the same snapshot.
+
+```sh
+mapper244-tests "Decathlon (Unl).zip"
+```
 
 ## Mapper 228 (Active Enterprises)
 
@@ -1050,11 +1155,12 @@ and responded to controls. Action 52 was tested with synthetic data only.
 
 # Sachen and UNIF
 
-This suite covers mappers 79, 147 (72-pin latch), and 150, as well as UNIF loading for these boards and CNROM.
+This suite covers mappers 79, 143, 147 (72-pin latch), and 150, as well as UNIF loading for these boards and CNROM.
 
 The Sachen ZIPs reported as invalid iNES are actually UNIF images named `.nes`.
 The loader detects their signature and supports MAPR board names `CNROM`
-(mapper 3), `SA-016-1M` (mapper 79), `TC-U01-1.5M` (mapper 147, 72-pin latch),
+(mapper 3), `BNROM` and `NINA-001/002` (mapper 34), `SA-016-1M` (mapper 79), `22211` (mapper 132),
+`SA-NROM` (mapper 143), `TC-U01-1.5M` (mapper 147, 72-pin latch),
 and `Sachen-74LS374N` (mapper 150).
 Optional `UNL-`/`NES-`/`HVC-` prefixes, case and outer whitespace are normalized. Other UNIF
 boards are rejected with their board name. Native `.unf`/`.unif` files and these
@@ -1067,6 +1173,11 @@ unrecognized metadata are skipped. Optional checksum chunks are not verified.
 PRG/CHR data is normalized in memory to NES 2.0; CRC32 uses only the normalized
 PRG+CHR payload, so filenames and UNIF metadata do not affect game identification.
 Original files are never rewritten.
+
+[Mapper 143](https://www.nesdev.org/wiki/INES_Mapper_143) uses fixed 16/32 KiB
+PRG-ROM and 8 KiB CHR-ROM with horizontal or vertical mirroring. Reads where
+`(address & $E100) == $4100` invert A0-A5 and preserve D6-D7 from the CPU bus.
+The optional boot test accepts the Dancing Blocks SA-NROM ZIP directly.
 
 Mapper 79 decodes writes with `(address & $E100) == $4100`, using data bit 3
 for PRG and bits 0-2 for CHR. No extra CNROM-style register is added at $8000.
